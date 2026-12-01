@@ -52,5 +52,12 @@ DRIFT_SHARE_ALERT = 0.5  # señal secundaria: >= 50% de columnas con drift
 # --- Política de retrain (se fijan con la corrida offline: python -m bike.offline --grid) ---
 # El disparador es el WAPE semanal (MAE / demanda media), no el MAE absoluto: la demanda
 # crece ~5x de enero a verano y un umbral en bicis/hora se dispararía casi todas las semanas.
-WAPE_THRESHOLD: float | None = None  # WAPE semanal que dispara el retrain (0.35 = 35%)
-PROMOTION_MARGIN: float | None = None  # mejora relativa mínima del challenger (0.05 = 5%)
+# Elegidos con `python -m bike.offline --grid` sobre 101 semanas (feb 2011 - dic 2012):
+#   umbral  retrains  MAE medio      Con 30% se reentrena ~1 vez al mes (22 de 101 semanas)
+#     0%      101      43.6          y se conserva el 63% de mejora frente al modelo estático
+#    25%       37      47.5          (67% si se reentrenara siempre). De 30% a 35% el MAE
+#    30%       22      49.3          salta +7 bicis/h para ahorrar solo 6 retrains.
+#    35%       16      56.5          Ojo: elegido sobre los mismos datos que se reportan
+#    40%       13      64.9          (optimista). El margen no se ajustó a propósito.
+WAPE_THRESHOLD: float | None = 0.30  # WAPE semanal que dispara el retrain
+PROMOTION_MARGIN: float | None = 0.05  # el challenger debe mejorar el MAE >= 5%
