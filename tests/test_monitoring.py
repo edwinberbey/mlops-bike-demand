@@ -68,6 +68,7 @@ def test_simulate_then_monitor(env):
     m = monitor_week(4, engine=env)
     assert m["mae"] == pytest.approx(r["mae"])
     assert 0 <= m["drift_share"] <= 1 and Path(m["report"]).exists()
+    assert m["wape"] == pytest.approx(m["mae"] / m["y_true_mean"])
     assert not set(m["drifted_columns"]) & {"yr", "mnth", "season"}
     runs = mlflow.search_runs(experiment_names=["test-mon-monitoring"])
     assert len(runs) == 1 and runs["tags.week"].iat[0] == "4"
@@ -75,16 +76,18 @@ def test_simulate_then_monitor(env):
 
 def test_offline_policy(raw_dir):
     from bike.data import load_hourly
-    from bike.offline import plot, simulate_policy, summarize
+    from bike.offline import plot, run_grid, simulate_policy, summarize
 
     df, _ = load_hourly()
-    never = simulate_policy(df, mae_threshold=1e9, margin=0.05)
+    never = simulate_policy(df, wape_threshold=1e9, margin=0.05)
     assert not never["triggered"].any()
     # sin retrain = modelo estático (tolerancia: predict en paralelo suma en distinto orden)
     assert never["mae"].to_numpy() == pytest.approx(never["static_mae"].to_numpy())
 
-    always = simulate_policy(df, mae_threshold=0.0, margin=0.0)
+    always = simulate_policy(df, wape_threshold=-1.0, margin=0.0)
     assert always["triggered"].all()
     s = summarize(always)
     assert s["promoted"] + s["rejected"] == s["triggered"] == s["weeks"]
-    assert plot(always, 0.0, 0.0, raw_dir / "x.png").exists()
+    assert plot(always, 0.3, 0.0, raw_dir / "x.png").exists()
+    g = run_grid(df, margin=0.05, thresholds=[-1.0, 1e9])
+    assert list(g["triggered"]) == [s["weeks"], 0]

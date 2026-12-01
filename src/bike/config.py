@@ -49,6 +49,8 @@ API_URL = os.environ.get("API_URL", "http://api:8000")
 MONITORING_EXPERIMENT = os.environ.get("MONITORING_EXPERIMENT", "bike-demand-monitoring")
 DRIFT_SHARE_ALERT = 0.5  # señal secundaria: >= 50% de columnas con drift
 
-# --- Política de retrain (se fijan con la corrida offline: python -m bike.offline) ---
-MAE_THRESHOLD: float | None = None  # MAE semanal que dispara el retrain
+# --- Política de retrain (se fijan con la corrida offline: python -m bike.offline --grid) ---
+# El disparador es el WAPE semanal (MAE / demanda media), no el MAE absoluto: la demanda
+# crece ~5x de enero a verano y un umbral en bicis/hora se dispararía casi todas las semanas.
+WAPE_THRESHOLD: float | None = None  # WAPE semanal que dispara el retrain (0.35 = 35%)
 PROMOTION_MARGIN: float | None = None  # mejora relativa mínima del challenger (0.05 = 5%)

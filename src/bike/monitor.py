@@ -1,4 +1,4 @@
-"""Monitoreo semanal: MAE real de la semana + data drift (Evidently) contra la ventana
+"""Monitoreo semanal: MAE y WAPE reales de la semana + data drift (Evidently) contra la ventana
 con la que se entrenó el modelo que sirvió esa semana. Todo se registra en MLflow.
 
 Uso dentro del contenedor:
@@ -70,7 +70,7 @@ def monitor_week(week: int, df: pd.DataFrame | None = None, engine=None) -> dict
 
     perf = regression_metrics(preds["y_true"], preds["y_pred"])
     drift, snapshot = drift_summary(reference, current)
-    mae_alert = config.MAE_THRESHOLD is not None and perf["mae"] > config.MAE_THRESHOLD
+    wape_alert = config.WAPE_THRESHOLD is not None and perf["wape"] > config.WAPE_THRESHOLD
     drift_alert = drift["drift_share"] >= config.DRIFT_SHARE_ALERT
 
     config.REPORTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -84,13 +84,14 @@ def monitor_week(week: int, df: pd.DataFrame | None = None, engine=None) -> dict
         "model_version": version,
         "mae": perf["mae"],
         "rmse": perf["rmse"],
+        "wape": perf["wape"],
         "y_true_mean": float(preds["y_true"].mean()),
         "drift_share": drift["drift_share"],
         "n_drifted": drift["n_drifted"],
         "drifted_columns": drift["drifted_columns"],
-        "mae_alert": mae_alert,
+        "wape_alert": wape_alert,
         "drift_alert": drift_alert,
-        "retrain_recommended": mae_alert,  # MAE manda; el drift es señal secundaria
+        "retrain_recommended": wape_alert,  # el error manda; el drift es señal secundaria
         "report": str(html),
     }
 
@@ -99,9 +100,9 @@ def monitor_week(week: int, df: pd.DataFrame | None = None, engine=None) -> dict
         mlflow.log_metrics(
             {
                 k: float(result[k])
-                for k in ["mae", "rmse", "y_true_mean", "drift_share", "n_drifted"]
+                for k in ["mae", "rmse", "wape", "y_true_mean", "drift_share", "n_drifted"]
             }
-            | {"mae_alert": int(mae_alert), "drift_alert": int(drift_alert)}
+            | {"wape_alert": int(wape_alert), "drift_alert": int(drift_alert)}
         )
         mlflow.set_tags(
             {
@@ -130,7 +131,8 @@ def main() -> None:
         cols = ",".join(r["drifted_columns"]) or "-"
         print(
             f"semana {w:3d} ({r['week_start']})  v{r['model_version']}  MAE={r['mae']:6.2f}  "
-            f"drift={r['drift_share']:.0%} [{cols}]  alerta_MAE={r['mae_alert']}"
+            f"WAPE={r['wape']:.0%}  drift={r['drift_share']:.0%} [{cols}]  "
+            f"retrain={r['retrain_recommended']}"
         )
 
 

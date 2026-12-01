@@ -9,9 +9,13 @@ from sklearn.metrics import mean_absolute_error, root_mean_squared_error
 
 def regression_metrics(y_true, y_pred) -> dict[str, float]:
     y_true, y_pred = np.asarray(y_true), np.asarray(y_pred)
+    total = float(np.abs(y_true).sum())
     return {
         "mae": float(mean_absolute_error(y_true, y_pred)),
         "rmse": float(root_mean_squared_error(y_true, y_pred)),
+        # WAPE = sum|error| / sum(real) = MAE / demanda media: error relativo, comparable
+        # entre enero (~60 bicis/h) y verano (~300 bicis/h)
+        "wape": float(np.abs(y_true - y_pred).sum() / total) if total > 0 else float("nan"),
     }
 
 
