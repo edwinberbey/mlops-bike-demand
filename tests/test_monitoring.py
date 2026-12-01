@@ -61,7 +61,10 @@ def test_simulate_then_monitor(env):
         sys.path.remove(str(API_DIR))
     with TestClient(api.app) as client:
         r = simulate_week(4, client=client, engine=env)
-        simulate_week(4, client=client, engine=env)  # re-ejecutar no duplica
+        assert r["skipped"] is False
+        again = simulate_week(4, client=client, engine=env)  # ya servida: no re-predice
+        forced = simulate_week(4, client=client, engine=env, force=True)  # upsert, no duplica
+    assert again["skipped"] is True and forced["skipped"] is False
     assert r["n"] == 7 * 24 and r["model_version"] == "1"
     assert len(store.load_week(env, 4)) == 7 * 24
 
@@ -69,12 +72,12 @@ def test_simulate_then_monitor(env):
     assert m["mae"] == pytest.approx(r["mae"])
     assert 0 <= m["drift_share"] <= 1 and Path(m["report"]).exists()
     assert m["wape"] == pytest.approx(m["mae"] / m["y_true_mean"])
-    assert not set(m["drifted_columns"]) & {"yr", "mnth", "season"}
+    assert set(m["drifted_columns"]) <= {"temp", "atemp", "hum", "windspeed", "weathersit"}
     runs = mlflow.search_runs(experiment_names=["test-mon-monitoring"])
     assert len(runs) == 1 and runs["tags.week"].iat[0] == "4"
 
 
-def test_offline_policy(raw_dir):
+def test_offline_policy(raw_dir, monkeypatch):
     from bike.data import load_hourly
     from bike.offline import plot, run_grid, simulate_policy, summarize
 
@@ -88,6 +91,16 @@ def test_offline_policy(raw_dir):
     assert always["triggered"].all()
     s = summarize(always)
     assert s["promoted"] + s["rejected"] == s["triggered"] == s["weeks"]
+
+    every2 = simulate_policy(df, every_n_weeks=2, margin=0.0)
+    assert list(every2["triggered"]) == [(i + 1) % 2 == 0 for i in range(len(every2))]
+    with pytest.raises(ValueError):
+        simulate_policy(df, wape_threshold=0.3, every_n_weeks=4)
+
+    # selección/reporte: con datos sintéticos (semanas 4-9) se reparten 4-6 / 7-9
+    monkeypatch.setattr(config, "SELECTION_WEEKS", range(4, 7))
+    monkeypatch.setattr(config, "REPORT_WEEKS", range(7, 10))
+    assert summarize(always, config.SELECTION_WEEKS)["weeks"] == 3
     assert plot(always, 0.3, 0.0, raw_dir / "x.png").exists()
-    g = run_grid(df, margin=0.05, thresholds=[-1.0, 1e9])
-    assert list(g["triggered"]) == [s["weeks"], 0]
+    g = run_grid(df, margin=0.05, grid=[("WAPE", -1.0), ("calendario", 3)])
+    assert list(g["retrains_2011"]) == [3, 1] and list(g["retrains_2012"]) == [3, 1]

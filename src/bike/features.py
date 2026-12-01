@@ -16,9 +16,11 @@ CATEGORICAL = ["season", "yr", "mnth", "hr", "holiday", "weekday", "workingday",
 NUMERICAL = ["temp", "atemp", "hum", "windspeed"]
 MODEL_FEATURES = CATEGORICAL + NUMERICAL
 
-# Drift (Fase 4): sin columnas de calendario que cambian siempre por construcción
-# (yr, mnth, season contra una reference de enero driftean el 100% de las semanas).
-DRIFT_CATEGORICAL = ["hr", "weekday", "workingday", "holiday", "weathersit"]
+# Drift (Fase 4) = DIAGNÓSTICO, no alerta: solo clima. Las columnas de calendario (yr, mnth,
+# season, hr, weekday, workingday, holiday) cambian por construcción entre ventanas de 3
+# semanas. Incluso con solo clima, el drift saltó en 5/5 semanas (también en la de menor
+# error), así que no predice la degradación: el disparador del retrain es el WAPE.
+DRIFT_CATEGORICAL = ["weathersit"]
 DRIFT_NUMERICAL = NUMERICAL
 
 

@@ -32,6 +32,9 @@ TRAIN_WEEKS = 3
 V1_TRAIN_START_WEEK = 0
 V1_HOLDOUT_WEEK = 3
 FIRST_PRODUCTION_WEEK = 4
+# Evaluación honesta de la política: el umbral se ELIGE con 2011 y se REPORTA con 2012.
+SELECTION_WEEKS = range(4, 52)  # 29 ene 2011 - 30 dic 2011
+REPORT_WEEKS = range(52, 104)  # 31 dic 2011 - 28 dic 2012 (la semana 104 tiene 3 días)
 
 # --- Modelo ---
 RANDOM_STATE = 42
@@ -47,7 +50,6 @@ RF_PARAMS = {
 BIKE_DB_URI = os.environ.get("BIKE_DB_URI", f"sqlite:///{DATA_DIR / 'bike.db'}")
 API_URL = os.environ.get("API_URL", "http://api:8000")
 MONITORING_EXPERIMENT = os.environ.get("MONITORING_EXPERIMENT", "bike-demand-monitoring")
-DRIFT_SHARE_ALERT = 0.5  # señal secundaria: >= 50% de columnas con drift
 
 # --- Política de retrain (se fijan con la corrida offline: python -m bike.offline --grid) ---
 # El disparador es el WAPE semanal (MAE / demanda media), no el MAE absoluto: la demanda

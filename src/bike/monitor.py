@@ -1,4 +1,5 @@
-"""Monitoreo semanal: MAE y WAPE reales de la semana + data drift (Evidently) contra la ventana
+"""Monitoreo semanal: MAE y WAPE reales de la semana + data drift de clima (Evidently, solo
+diagnóstico) contra la ventana
 con la que se entrenó el modelo que sirvió esa semana. Todo se registra en MLflow.
 
 Uso dentro del contenedor:
@@ -71,7 +72,6 @@ def monitor_week(week: int, df: pd.DataFrame | None = None, engine=None) -> dict
     perf = regression_metrics(preds["y_true"], preds["y_pred"])
     drift, snapshot = drift_summary(reference, current)
     wape_alert = config.WAPE_THRESHOLD is not None and perf["wape"] > config.WAPE_THRESHOLD
-    drift_alert = drift["drift_share"] >= config.DRIFT_SHARE_ALERT
 
     config.REPORTS_DIR.mkdir(parents=True, exist_ok=True)
     html = Path(config.REPORTS_DIR) / f"drift_week_{week:03d}.html"
@@ -90,8 +90,7 @@ def monitor_week(week: int, df: pd.DataFrame | None = None, engine=None) -> dict
         "n_drifted": drift["n_drifted"],
         "drifted_columns": drift["drifted_columns"],
         "wape_alert": wape_alert,
-        "drift_alert": drift_alert,
-        "retrain_recommended": wape_alert,  # el error manda; el drift es señal secundaria
+        "retrain_recommended": wape_alert,  # decide el error; el drift es solo diagnóstico
         "report": str(html),
     }
 
@@ -102,7 +101,7 @@ def monitor_week(week: int, df: pd.DataFrame | None = None, engine=None) -> dict
                 k: float(result[k])
                 for k in ["mae", "rmse", "wape", "y_true_mean", "drift_share", "n_drifted"]
             }
-            | {"wape_alert": int(wape_alert), "drift_alert": int(drift_alert)}
+            | {"wape_alert": int(wape_alert)}
         )
         mlflow.set_tags(
             {

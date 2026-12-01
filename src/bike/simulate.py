@@ -27,14 +27,25 @@ def simulate_week(
     df: pd.DataFrame | None = None,
     client: httpx.Client | None = None,
     engine=None,
+    force: bool = False,
 ) -> dict:
-    """Predice la semana `week` vía API, guarda en la base y devuelve el MAE de la semana."""
+    """Predice la semana `week` vía API, guarda en la base y devuelve el MAE de la semana.
+
+    Si la semana ya tiene predicciones NO vuelve a llamar a la API (salvo force=True): tras
+    una promoción, re-predecir W usaría un champion elegido mirando W (leakage).
+    """
+    engine = engine or store.get_engine()
+    existing = store.load_week(engine, week)
+    if not existing.empty and not force:
+        m = regression_metrics(existing["y_true"], existing["y_pred"])
+        version = existing["model_version"].mode().iat[0]
+        log.info("Semana %d ya servida por v%s: no se re-predice", week, version)
+        return {"week": week, "n": len(existing), "model_version": version, "skipped": True, **m}
     if df is None:
         df, _ = load_hourly()
     wk = slice_weeks(df, week, 1)
     if wk.empty:
         raise ValueError(f"La semana {week} no tiene datos")
-    engine = engine or store.get_engine()
     client = client or httpx.Client(base_url=config.API_URL, timeout=60)
 
     # to_json convierte numpy -> tipos JSON nativos (int sigue siendo int)
@@ -65,7 +76,13 @@ def simulate_week(
         )
     store.upsert_predictions(engine, rows)
     m = regression_metrics([r["y_true"] for r in rows], [r["y_pred"] for r in rows])
-    result = {"week": week, "n": len(rows), "model_version": body["model_version"], **m}
+    result = {
+        "week": week,
+        "n": len(rows),
+        "model_version": body["model_version"],
+        "skipped": False,
+        **m,
+    }
     log.info("Semana simulada: %s", result)
     return result
 
@@ -75,13 +92,15 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--from-week", type=int, default=config.FIRST_PRODUCTION_WEEK)
     p.add_argument("--to-week", type=int, required=True)
+    p.add_argument("--force", action="store_true", help="re-predecir semanas ya servidas")
     a = p.parse_args()
     df, _ = load_hourly()
     engine = store.get_engine()
     with httpx.Client(base_url=config.API_URL, timeout=60) as client:
         for w in range(a.from_week, a.to_week + 1):
-            r = simulate_week(w, df=df, client=client, engine=engine)
-            print(f"semana {w:3d}  v{r['model_version']}  n={r['n']}  MAE={r['mae']:.2f}")
+            r = simulate_week(w, df=df, client=client, engine=engine, force=a.force)
+            note = "  (ya servida, sin cambios)" if r["skipped"] else ""
+            print(f"semana {w:3d}  v{r['model_version']}  n={r['n']}  MAE={r['mae']:.2f}{note}")
 
 
 if __name__ == "__main__":
