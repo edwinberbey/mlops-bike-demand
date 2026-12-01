@@ -95,12 +95,19 @@ def test_offline_policy(raw_dir, monkeypatch):
     every2 = simulate_policy(df, every_n_weeks=2, margin=0.0)
     assert list(every2["triggered"]) == [(i + 1) % 2 == 0 for i in range(len(every2))]
     with pytest.raises(ValueError):
-        simulate_policy(df, wape_threshold=0.3, every_n_weeks=4)
+        simulate_policy(df)  # sin disparador
+    # híbrida: calendario O error; el contador se reinicia con cada retrain
+    hyb = simulate_policy(df, every_n_weeks=3, wape_threshold=1e9, margin=0.0)
+    assert list(hyb["triggered"]) == [(i + 1) % 3 == 0 for i in range(len(hyb))]
+    assert set(hyb.loc[hyb["triggered"], "trigger"]) == {"calendario"}
+    hyb_err = simulate_policy(df, every_n_weeks=3, wape_threshold=-1.0, margin=0.0)
+    assert hyb_err["triggered"].all() and set(hyb_err["trigger"]) == {"error"}
 
     # selección/reporte: con datos sintéticos (semanas 4-9) se reparten 4-6 / 7-9
     monkeypatch.setattr(config, "SELECTION_WEEKS", range(4, 7))
     monkeypatch.setattr(config, "REPORT_WEEKS", range(7, 10))
     assert summarize(always, config.SELECTION_WEEKS)["weeks"] == 3
     assert plot(always, 0.3, 0.0, raw_dir / "x.png").exists()
-    g = run_grid(df, margin=0.05, grid=[("WAPE", -1.0), ("calendario", 3)])
-    assert list(g["retrains_2011"]) == [3, 1] and list(g["retrains_2012"]) == [3, 1]
+    g = run_grid(df, margin=0.05, grid=[("WAPE", -1.0), ("calendario", 3), ("híbrida", (3, 1e9))])
+    assert list(g["retrains_2011"]) == [3, 1, 1] and list(g["retrains_2012"]) == [3, 1, 1]
+    assert list(g["por_error_2011"]) == [3, 0, 0]

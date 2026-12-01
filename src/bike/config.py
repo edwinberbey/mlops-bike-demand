@@ -63,3 +63,8 @@ MONITORING_EXPERIMENT = os.environ.get("MONITORING_EXPERIMENT", "bike-demand-mon
 #    40%       13      64.9          (optimista). El margen no se ajustó a propósito.
 WAPE_THRESHOLD: float | None = 0.30  # WAPE semanal que dispara el retrain
 PROMOTION_MARGIN: float | None = 0.05  # el challenger debe mejorar el MAE >= 5%
+# Grid con selección 2011 / reporte 2012: un disparador solo por WAPE NO le gana a un
+# calendario (2011: cada 5 sem = 9 retrains, MAE 37.7 vs WAPE 30% = 12 retrains, MAE 39.5;
+# 2012: 56.2 vs 56.9). Política elegida: HÍBRIDA = cada 5 semanas desde el último retrain
+# O antes si el WAPE supera el umbral de seguridad (se fija con `--grid-hybrid` en 2011).
+RETRAIN_EVERY_N_WEEKS: int | None = 5
