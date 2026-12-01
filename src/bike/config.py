@@ -38,6 +38,7 @@ RANDOM_STATE = 42
 RF_PARAMS = {
     "n_estimators": 200,
     "min_samples_leaf": 2,
+    "oob_score": True,  # MAE out-of-bag: estimación honesta del error en train
     "n_jobs": -1,
     "random_state": RANDOM_STATE,
 }

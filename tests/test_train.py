@@ -51,3 +51,28 @@ def test_champion_loads_by_alias_and_predicts(raw_dir, local_mlflow):
     X, _ = split_xy(slice_weeks(df, 4, 1))
     preds = model.predict(X)
     assert len(preds) == len(X) and (preds >= 0).all()
+
+
+def test_raw_int64_input_is_rejected_but_contract_works(raw_dir, local_mlflow):
+    """Un cliente manda hr=8 (int64): sin to_model_input MLflow lo rechaza."""
+    from bike.data import load_hourly, slice_weeks
+    from bike.features import MODEL_FEATURES, to_model_input
+    from bike.train import train
+
+    train()
+    model = mlflow.pyfunc.load_model(f"models:/{config.MODEL_NAME}@{config.CHAMPION_ALIAS}")
+    df, _ = load_hourly()
+    raw = slice_weeks(df, 4, 1)  # columnas int64 como vienen del CSV / JSON
+    assert raw["hr"].dtype.kind == "i"
+    with pytest.raises(mlflow.exceptions.MlflowException):
+        model.predict(raw[MODEL_FEATURES])
+    assert len(model.predict(to_model_input(raw))) == len(raw)
+
+
+def test_baseline_and_oob_are_logged(raw_dir, local_mlflow):
+    from bike.train import train
+
+    r = train()
+    m = mlflow.get_run(r["run_id"]).data.metrics
+    for k in ["oob_mae", "baseline_holdout_mae", "holdout_cnt_mean"]:
+        assert k in m and m[k] >= 0

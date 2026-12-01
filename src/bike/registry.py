@@ -10,13 +10,21 @@ from mlflow.exceptions import MlflowException
 
 from bike import config
 
+_NOT_FOUND_CODES = {"RESOURCE_DOES_NOT_EXIST", "INVALID_PARAMETER_VALUE"}
+
 
 def get_champion(client: MlflowClient | None = None) -> ModelVersion | None:
     client = client or MlflowClient()
     try:
         return client.get_model_version_by_alias(config.MODEL_NAME, config.CHAMPION_ALIAS)
-    except MlflowException:
-        return None  # el modelo o el alias todavía no existen
+    except MlflowException as e:
+        # Modelo inexistente: RESOURCE_DOES_NOT_EXIST.
+        # Alias inexistente: INVALID_PARAMETER_VALUE.
+        # (verificado en MLflow 3.18). Cualquier otro error (server caído, auth) se relanza:
+        # si no, una caída se leería como "no hay champion" y se promovería cualquier modelo.
+        if e.error_code in _NOT_FOUND_CODES:
+            return None
+        raise
 
 
 def set_champion(version: str | int, reason: str, client: MlflowClient | None = None) -> None:

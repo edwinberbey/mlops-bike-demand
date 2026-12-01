@@ -18,7 +18,7 @@ from sklearn.ensemble import RandomForestRegressor
 
 from bike import config, registry
 from bike.data import load_hourly, slice_weeks, week_bounds
-from bike.evaluate import regression_metrics
+from bike.evaluate import regression_metrics, seasonal_baseline
 from bike.features import MODEL_FEATURES, TARGET, split_xy
 
 log = logging.getLogger(__name__)
@@ -56,6 +56,8 @@ def train(
         train_m = regression_metrics(y_train, model.predict(X_train))
         hold_pred = model.predict(X_hold)
         hold_m = regression_metrics(y_hold, hold_pred)
+        oob_m = regression_metrics(y_train, model.oob_prediction_)
+        base_m = regression_metrics(y_hold, seasonal_baseline(train_df, holdout_df, TARGET))
 
         mlflow.log_params(
             {
@@ -71,6 +73,9 @@ def train(
                 "train_rmse": train_m["rmse"],
                 "holdout_mae": hold_m["mae"],
                 "holdout_rmse": hold_m["rmse"],
+                "oob_mae": oob_m["mae"],
+                "baseline_holdout_mae": base_m["mae"],
+                "holdout_cnt_mean": float(y_hold.mean()),
                 "n_train_rows": len(train_df),
                 "n_holdout_rows": len(holdout_df),
             }
@@ -117,6 +122,9 @@ def train(
         "holdout_mae": hold_m["mae"],
         "holdout_rmse": hold_m["rmse"],
         "train_mae": train_m["mae"],
+        "oob_mae": oob_m["mae"],
+        "baseline_holdout_mae": base_m["mae"],
+        "holdout_cnt_mean": float(y_hold.mean()),
     }
     log.info("Resultado: %s", result)
     return result
@@ -135,7 +143,8 @@ def main() -> None:
     print(
         f"\nrun_id={r['run_id']}  version={r['version']}  champion_nuevo={r['promoted']}\n"
         f"holdout MAE={r['holdout_mae']:.2f}  RMSE={r['holdout_rmse']:.2f}  "
-        f"(train MAE={r['train_mae']:.2f})"
+        f"| baseline MAE={r['baseline_holdout_mae']:.2f}  OOB MAE={r['oob_mae']:.2f}  "
+        f"train MAE={r['train_mae']:.2f}  cnt medio holdout={r['holdout_cnt_mean']:.1f}"
     )
 
 

@@ -22,11 +22,20 @@ DRIFT_CATEGORICAL = ["hr", "weekday", "workingday", "holiday", "weathersit"]
 DRIFT_NUMERICAL = NUMERICAL
 
 
-def split_xy(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
-    """Devuelve (X, y). X en float64 para que la firma de MLflow no dependa de int vs float."""
-    missing = [c for c in [*MODEL_FEATURES, TARGET] if c not in df.columns]
+def to_model_input(df: pd.DataFrame) -> pd.DataFrame:
+    """Contrato de entrada del modelo: columnas MODEL_FEATURES, en ese orden, en float64.
+
+    La firma de MLflow declara todas las features como double. MLflow 3.18 rechaza int64
+    contra double ("Failed to enforce schema"), así que train Y serving pasan por aquí.
+    """
+    missing = [c for c in MODEL_FEATURES if c not in df.columns]
     if missing:
-        raise KeyError(f"Faltan columnas en el dataset: {missing}")
-    X = df[MODEL_FEATURES].astype("float64")
-    y = df[TARGET].astype("float64")
-    return X, y
+        raise KeyError(f"Faltan columnas: {missing}")
+    return df[MODEL_FEATURES].astype("float64")
+
+
+def split_xy(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
+    """Devuelve (X, y) con X según el contrato de to_model_input."""
+    if TARGET not in df.columns:
+        raise KeyError(f"Falta la columna objetivo {TARGET!r}")
+    return to_model_input(df), df[TARGET].astype("float64")
