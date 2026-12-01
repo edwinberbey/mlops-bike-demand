@@ -25,6 +25,8 @@ x-airflow-common: &airflow-common
     GIT_SHA: ${GIT_SHA:-unknown}
     MODEL_NAME: ${MODEL_NAME:-bike-demand}
     BIKE_DB_URI: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres/bike
+    API_URL: http://api:8000
+    RELOAD_TOKEN: ${RELOAD_TOKEN}
   volumes:
     # Bind mounts del repo (WSL): código que editas + carpetas de salida
     - ./airflow/dags:/opt/airflow/dags
@@ -164,6 +166,7 @@ services:
     environment:
       MLFLOW_TRACKING_URI: http://mlflow:5000
       MODEL_NAME: ${MODEL_NAME:-bike-demand}
+      RELOAD_TOKEN: ${RELOAD_TOKEN}
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:

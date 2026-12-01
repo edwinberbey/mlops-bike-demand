@@ -54,7 +54,8 @@ def test_predict_with_ints_from_json(raw_dir, local_mlflow):
         assert r.status_code == 200, r.text
         body = r.json()
         assert len(body["predictions"]) == 2 and body["model_version"] == "1"
-        assert all(p >= 0 for p in body["predictions"])
+        assert all(p["y_pred"] >= 0 for p in body["predictions"])
+        assert body["request_id"] and body["served_at"]
         info = c.get("/model-info").json()
         assert "holdout_mae" in info["metrics"] and info["alias"] == "champion"
 
@@ -85,3 +86,53 @@ def test_reload_picks_up_new_champion_without_restart(raw_dir, local_mlflow):
         r = c.post("/reload").json()
         assert r == {"previous_version": "1", "current_version": "2", "changed": True}
         assert c.post("/predict", json={"instances": [SAMPLE]}).json()["model_version"] == "2"
+
+
+def test_ts_is_echoed_per_row(raw_dir, local_mlflow):
+    from bike.train import train
+
+    train()
+    with TestClient(_api().app) as c:
+        rows = [
+            {**SAMPLE, "ts": "2011-02-01T08:00:00"},
+            {**SAMPLE, "hr": 9, "ts": "2011-02-01T09:00:00"},
+        ]
+        preds = c.post("/predict", json={"instances": rows}).json()["predictions"]
+        assert [p["ts"] for p in preds] == ["2011-02-01T08:00:00", "2011-02-01T09:00:00"]
+
+
+def test_reload_requires_token_when_configured(raw_dir, local_mlflow, monkeypatch):
+    from bike.train import train
+
+    train()
+    monkeypatch.setenv("RELOAD_TOKEN", "secreto")
+    with TestClient(_api().app) as c:
+        assert c.post("/reload").status_code == 401
+        assert c.post("/reload", headers={"X-Reload-Token": "otro"}).status_code == 401
+        assert c.post("/reload", headers={"X-Reload-Token": "secreto"}).status_code == 200
+
+
+def test_reload_expected_version_mismatch_is_409(raw_dir, local_mlflow):
+    from bike.train import train
+
+    train()
+    with TestClient(_api().app) as c:
+        assert c.post("/reload", params={"expected_version": "7"}).status_code == 409
+        assert c.post("/reload", params={"expected_version": "1"}).status_code == 200
+
+
+def test_failed_reload_keeps_serving_previous_model(raw_dir, local_mlflow):
+    from bike.train import train
+
+    train()
+    api = _api()
+    with TestClient(api.app) as c:
+        assert c.get("/health").json()["model_version"] == "1"
+
+        def boom(expected_version=None):
+            raise RuntimeError("MLflow caído")
+
+        api._load_champion = boom
+        assert c.post("/reload").status_code == 503
+        assert c.get("/health").json()["model_version"] == "1"
+        assert c.post("/predict", json={"instances": [SAMPLE]}).status_code == 200
