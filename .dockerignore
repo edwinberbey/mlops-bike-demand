@@ -1,0 +1,11 @@
+# Contexto de build chico: solo entra lo que los Dockerfiles copian
+.git
+.env
+data/
+reports/
+docs/
+tests/
+airflow/dags/
+src/
+scripts/
+**/__pycache__

@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Secretos y entorno
+.env
+
+# Datos y salidas (se regeneran)
+data/raw/*
+data/processed/*
+!data/**/.gitkeep
+reports/*
+!reports/.gitkeep
+mlruns/
+mlartifacts/
+
+# Airflow
+airflow/logs/
+airflow/config/
+airflow/plugins/
+
+# IDE / SO
+.idea/
+.vscode/
+Thumbs.db
+.DS_Store
