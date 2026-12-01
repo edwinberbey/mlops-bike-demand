@@ -51,20 +51,21 @@ BIKE_DB_URI = os.environ.get("BIKE_DB_URI", f"sqlite:///{DATA_DIR / 'bike.db'}")
 API_URL = os.environ.get("API_URL", "http://api:8000")
 MONITORING_EXPERIMENT = os.environ.get("MONITORING_EXPERIMENT", "bike-demand-monitoring")
 
-# --- Política de retrain (se fijan con la corrida offline: python -m bike.offline --grid) ---
-# El disparador es el WAPE semanal (MAE / demanda media), no el MAE absoluto: la demanda
-# crece ~5x de enero a verano y un umbral en bicis/hora se dispararía casi todas las semanas.
-# Elegidos con `python -m bike.offline --grid` sobre 101 semanas (feb 2011 - dic 2012):
-#   umbral  retrains  MAE medio      Con 30% se reentrena ~1 vez al mes (22 de 101 semanas)
-#     0%      101      43.6          y se conserva el 63% de mejora frente al modelo estático
-#    25%       37      47.5          (67% si se reentrenara siempre). De 30% a 35% el MAE
-#    30%       22      49.3          salta +7 bicis/h para ahorrar solo 6 retrains.
-#    35%       16      56.5          Ojo: elegido sobre los mismos datos que se reportan
-#    40%       13      64.9          (optimista). El margen no se ajustó a propósito.
-WAPE_THRESHOLD: float | None = 0.30  # WAPE semanal que dispara el retrain
-PROMOTION_MARGIN: float | None = 0.05  # el challenger debe mejorar el MAE >= 5%
-# Grid con selección 2011 / reporte 2012: un disparador solo por WAPE NO le gana a un
-# calendario (2011: cada 5 sem = 9 retrains, MAE 37.7 vs WAPE 30% = 12 retrains, MAE 39.5;
-# 2012: 56.2 vs 56.9). Política elegida: HÍBRIDA = cada 5 semanas desde el último retrain
-# O antes si el WAPE supera el umbral de seguridad (se fija con `--grid-hybrid` en 2011).
-RETRAIN_EVERY_N_WEEKS: int | None = 5
+# --- Política de retrain (elegida con `python -m bike.offline --grid` y `--grid-hybrid`) ---
+# El error se mide con WAPE (MAE / demanda media), no MAE absoluto: la demanda crece ~5x de
+# enero a verano y un umbral en bicis/hora se disparaba 96 de 101 semanas.
+# Elegida con 2011 (semanas 4-51), reportada con 2012 (52-103). Regla fijada ANTES de ver los
+# números: menor MAE 2011; si dos difieren < 2%, la de menos retrains; si ninguna híbrida le
+# gana al calendario puro, calendario puro.
+#   política (margen 5%)       retrains 2011  MAE 2011   retrains 2012  MAE 2012
+#   cada 5 semanas                    9         37.7           11         56.2
+#   cada 5 sem o WAPE > 35%   <-     13         35.3           13         56.2
+#   cada 5 sem o WAPE > 50%          10         37.0           11         56.1
+#   WAPE > 30% (solo error)          12         39.5            9         56.9
+#   modelo estático (v1)              0           -             0        174.6
+# Fuera de muestra (2012) la híbrida EMPATA con el calendario: lo que reduce el error (-68%)
+# es reentrenar periódicamente con el gate champion/challenger; el disparador por error es
+# una red de seguridad sin mejora medible en este dataset.
+RETRAIN_EVERY_N_WEEKS: int | None = 5  # retrain si pasaron 5 semanas desde el último
+WAPE_THRESHOLD: float | None = 0.35  # ...o antes si el WAPE semanal supera 35%
+PROMOTION_MARGIN: float | None = 0.05  # el challenger debe mejorar el MAE >= 5% (no ajustado)
