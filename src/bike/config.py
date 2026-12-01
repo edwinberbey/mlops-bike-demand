@@ -43,6 +43,12 @@ RF_PARAMS = {
     "random_state": RANDOM_STATE,
 }
 
-# --- Umbrales (se fijan en Fase 4 con la corrida offline) ---
-MAE_THRESHOLD: float | None = None
-PROMOTION_MARGIN: float | None = None
+# --- Producción simulada y monitoreo (Fase 4) ---
+BIKE_DB_URI = os.environ.get("BIKE_DB_URI", f"sqlite:///{DATA_DIR / 'bike.db'}")
+API_URL = os.environ.get("API_URL", "http://api:8000")
+MONITORING_EXPERIMENT = os.environ.get("MONITORING_EXPERIMENT", "bike-demand-monitoring")
+DRIFT_SHARE_ALERT = 0.5  # señal secundaria: >= 50% de columnas con drift
+
+# --- Política de retrain (se fijan con la corrida offline: python -m bike.offline) ---
+MAE_THRESHOLD: float | None = None  # MAE semanal que dispara el retrain
+PROMOTION_MARGIN: float | None = None  # mejora relativa mínima del challenger (0.05 = 5%)
