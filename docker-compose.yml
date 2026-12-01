@@ -30,6 +30,8 @@ x-airflow-common: &airflow-common
     - ./airflow/dags:/opt/airflow/dags
     - ./src:/opt/airflow/src
     - ./scripts:/opt/airflow/scripts
+    - ./tests:/opt/airflow/tests
+    - ./pyproject.toml:/opt/airflow/pyproject.toml:ro
     - ./data:/opt/airflow/data
     - ./reports:/opt/airflow/reports
     # Logs en named volume (muchas escrituras chicas)

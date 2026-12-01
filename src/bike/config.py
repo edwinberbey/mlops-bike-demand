@@ -1,0 +1,47 @@
+"""Configuración central del proyecto: rutas, protocolo temporal, modelo y umbrales."""
+
+from __future__ import annotations
+
+import os
+from datetime import date
+from pathlib import Path
+
+# --- Rutas (dentro del contenedor de Airflow el repo vive en /opt/airflow) ---
+PROJECT_ROOT = Path(os.environ.get("BIKE_PROJECT_ROOT", "/opt/airflow"))
+DATA_DIR = Path(os.environ.get("BIKE_DATA_DIR", str(PROJECT_ROOT / "data")))
+RAW_DIR = DATA_DIR / "raw"
+PROCESSED_DIR = DATA_DIR / "processed"
+REPORTS_DIR = Path(os.environ.get("BIKE_REPORTS_DIR", str(PROJECT_ROOT / "reports")))
+
+# --- Dataset: UCI Bike Sharing (CC BY 4.0) ---
+DATASET_URL = "https://archive.ics.uci.edu/static/public/275/bike+sharing+dataset.zip"
+ZIP_NAME = "bike_sharing_dataset.zip"
+HOURLY_CSV = "hour.csv"
+
+# --- MLflow ---
+EXPERIMENT_NAME = os.environ.get("EXPERIMENT_NAME", "bike-demand")
+MODEL_NAME = os.environ.get("MODEL_NAME", "bike-demand")
+CHAMPION_ALIAS = "champion"
+
+# --- Protocolo temporal ---
+# La "semana w" es el bloque de 7 días [DATA_START + 7w, DATA_START + 7(w+1)).
+# v1: entrena con las semanas 0-2 (1-21 ene 2011) y se evalúa en la semana 3 (22-28 ene),
+# que no vio. Producción simulada empieza en la semana 4 (29 ene 2011).
+DATA_START = date(2011, 1, 1)
+TRAIN_WEEKS = 3
+V1_TRAIN_START_WEEK = 0
+V1_HOLDOUT_WEEK = 3
+FIRST_PRODUCTION_WEEK = 4
+
+# --- Modelo ---
+RANDOM_STATE = 42
+RF_PARAMS = {
+    "n_estimators": 200,
+    "min_samples_leaf": 2,
+    "n_jobs": -1,
+    "random_state": RANDOM_STATE,
+}
+
+# --- Umbrales (se fijan en Fase 4 con la corrida offline) ---
+MAE_THRESHOLD: float | None = None
+PROMOTION_MARGIN: float | None = None
