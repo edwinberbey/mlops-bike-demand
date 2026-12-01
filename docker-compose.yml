@@ -31,6 +31,7 @@ x-airflow-common: &airflow-common
     - ./src:/opt/airflow/src
     - ./scripts:/opt/airflow/scripts
     - ./tests:/opt/airflow/tests
+    - ./api:/opt/airflow/api
     - ./pyproject.toml:/opt/airflow/pyproject.toml:ro
     - ./data:/opt/airflow/data
     - ./reports:/opt/airflow/reports
@@ -154,6 +155,28 @@ services:
       <<: *airflow-common-depends-on
       airflow-init:
         condition: service_completed_successfully
+
+  api:
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+    image: mlops-bike/api:1.0
+    environment:
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      MODEL_NAME: ${MODEL_NAME:-bike-demand}
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      mlflow:
+        condition: service_healthy
+    healthcheck:
+      # 503 (unhealthy) mientras no haya @champion cargado
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    restart: unless-stopped
 
 volumes:
   postgres-data:

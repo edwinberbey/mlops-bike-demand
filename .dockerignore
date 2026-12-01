@@ -6,6 +6,5 @@ reports/
 docs/
 tests/
 airflow/dags/
-src/
 scripts/
 **/__pycache__
