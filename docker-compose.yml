@@ -20,10 +20,13 @@ x-airflow-common: &airflow-common
     # Código del proyecto importable desde los DAGs: `from bike import ...`
     PYTHONPATH: /opt/airflow/src
     MLFLOW_TRACKING_URI: http://mlflow:5000
+    # Commit del código para los tags de MLflow (la imagen no trae .git):
+    #   GIT_SHA=$(git rev-parse --short HEAD) docker compose up -d
+    GIT_SHA: ${GIT_SHA:-unknown}
     MODEL_NAME: ${MODEL_NAME:-bike-demand}
     BIKE_DB_URI: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres/bike
   volumes:
-    # Bind mounts desde E: solo para código que editas
+    # Bind mounts del repo (WSL): código que editas + carpetas de salida
     - ./airflow/dags:/opt/airflow/dags
     - ./src:/opt/airflow/src
     - ./scripts:/opt/airflow/scripts
@@ -49,7 +52,7 @@ services:
       - postgres-data:/var/lib/postgresql/data
       - ./infra/postgres:/docker-entrypoint-initdb.d:ro
     ports:
-      - "5433:5432"   # 5433 en tu máquina para no chocar con un Postgres local
+      - "127.0.0.1:5433:5432"   # solo localhost; 5433 para no chocar con un Postgres local
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
       interval: 10s
@@ -59,7 +62,8 @@ services:
 
   mlflow:
     build:
-      context: infra/mlflow
+      context: .
+      dockerfile: infra/mlflow/Dockerfile
     image: mlops-bike/mlflow:3.18.0
     command: >
       mlflow server
@@ -70,7 +74,7 @@ services:
     volumes:
       - mlflow-artifacts:/mlartifacts
     ports:
-      - "5000:5000"
+      - "127.0.0.1:5000:5000"
     depends_on:
       postgres:
         condition: service_healthy
@@ -88,7 +92,8 @@ services:
     command:
       - -c
       - |
-        chown -R "${AIRFLOW_UID:-50000}:0" /opt/airflow/logs
+        mkdir -p /opt/airflow/logs /opt/airflow/data/raw /opt/airflow/data/processed /opt/airflow/reports
+        chown -R "${AIRFLOW_UID:-50000}:0" /opt/airflow/logs /opt/airflow/data /opt/airflow/reports
         /entrypoint airflow version
     environment:
       <<: *airflow-common-env
@@ -105,7 +110,7 @@ services:
     <<: *airflow-common
     command: api-server
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     healthcheck:
       test: ["CMD", "curl", "--fail", "http://localhost:8080/api/v2/monitor/health"]
       interval: 30s

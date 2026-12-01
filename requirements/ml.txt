@@ -1,5 +1,8 @@
-# Librerías de ML compartidas. MISMAS versiones en Airflow (entrena), API (sirve) y CI.
-# Resueltas contra las constraints de Airflow 3.3.1 / Python 3.12 (sin conflictos).
+# Librerías de ML compartidas (primer nivel). NO instalar desde aquí:
+# las imágenes y CI instalan requirements/ml.lock (todas las dependencias fijadas).
+# Si cambias algo aquí, regenera el lock:
+#   uv pip compile requirements/ml.txt -c requirements/constraints-airflow-3.3.1-py3.12.txt \
+#     --python-version 3.12 --no-header --no-annotate -o requirements/ml.lock
 mlflow==3.18.0
 evidently==0.7.23
 scikit-learn==1.9.0
@@ -7,3 +10,4 @@ pandas==3.0.5
 numpy==2.5.1
 scipy==1.18.0
 ucimlrepo==0.0.7
+psycopg2-binary==2.9.12

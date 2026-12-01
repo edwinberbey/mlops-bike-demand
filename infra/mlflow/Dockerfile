@@ -1,6 +1,7 @@
 FROM python:3.12-slim
 
-# Misma versión de MLflow que los clientes (Airflow y API)
-RUN pip install --no-cache-dir mlflow==3.18.0 psycopg2-binary==2.9.12
+# Mismo árbol de dependencias que los clientes: solo lo necesario, fijado por ml.lock
+COPY requirements/ml.lock /tmp/ml.lock
+RUN pip install --no-cache-dir mlflow psycopg2-binary -c /tmp/ml.lock
 
 EXPOSE 5000
