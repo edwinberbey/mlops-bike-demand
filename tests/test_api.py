@@ -19,6 +19,12 @@ SAMPLE = {
 }  # fmt: skip
 
 
+@pytest.fixture(autouse=True)
+def no_reload_token(monkeypatch):
+    """Aísla los tests del entorno: en el contenedor RELOAD_TOKEN viene del compose."""
+    monkeypatch.delenv("RELOAD_TOKEN", raising=False)
+
+
 @pytest.fixture
 def local_mlflow(tmp_path, monkeypatch):
     uri = f"sqlite:///{tmp_path / 'mlflow.db'}"
