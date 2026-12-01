@@ -123,11 +123,13 @@ def test_rollback_when_reload_fails(env):
 
 def test_dag_structure():
     pytest.importorskip("airflow.sdk")
-    sys.path.insert(0, str(ROOT / "airflow" / "dags"))
+    # repo: airflow/dags ; contenedor de Airflow: /opt/airflow/dags
+    dags_dir = next(d for d in (ROOT / "airflow" / "dags", ROOT / "dags") if d.is_dir())
+    sys.path.insert(0, str(dags_dir))
     try:
         mod = importlib.import_module("weekly_pipeline")
     finally:
-        sys.path.remove(str(ROOT / "airflow" / "dags"))
+        sys.path.remove(str(dags_dir))
     dag = mod.dag
     assert dag.dag_id == "bike_weekly_pipeline" and dag.catchup and dag.max_active_runs == 1
     assert set(dag.task_ids) == {
