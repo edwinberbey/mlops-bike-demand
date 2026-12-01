@@ -27,6 +27,8 @@ x-airflow-common: &airflow-common
     BIKE_DB_URI: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres/bike
     API_URL: http://api:8000
     RELOAD_TOKEN: ${RELOAD_TOKEN}
+    # Última semana que procesa el DAG (103 = dic 2012). Probar primero con 12.
+    BIKE_LAST_WEEK: ${BIKE_LAST_WEEK:-103}
   volumes:
     # Bind mounts del repo (WSL): código que editas + carpetas de salida
     - ./airflow/dags:/opt/airflow/dags

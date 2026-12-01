@@ -13,6 +13,7 @@ import os
 from datetime import timedelta
 
 import mlflow
+from mlflow import MlflowClient
 from mlflow.models import infer_signature
 from sklearn.ensemble import RandomForestRegressor
 
@@ -32,6 +33,7 @@ def train(
     holdout_week: int = config.V1_HOLDOUT_WEEK,
     bootstrap_champion: bool = True,
     run_name: str | None = None,
+    version_tags: dict[str, str] | None = None,
 ) -> dict:
     """Devuelve run_id, versión registrada y métricas del holdout."""
     if holdout_week < train_start_week + train_weeks:
@@ -109,6 +111,8 @@ def train(
             skops_trusted_types=SKOPS_TRUSTED_TYPES,
         )
         version = info.registered_model_version
+        for k, v in (version_tags or {}).items():
+            MlflowClient().set_model_version_tag(config.MODEL_NAME, str(version), k, str(v))
 
     promoted = False
     if bootstrap_champion and registry.get_champion() is None:

@@ -95,7 +95,17 @@ def monitor_week(week: int, df: pd.DataFrame | None = None, engine=None) -> dict
     }
 
     mlflow.set_experiment(config.MONITORING_EXPERIMENT)
-    with mlflow.start_run(run_name=f"week_{week:03d}"):
+    existing = mlflow.search_runs(
+        experiment_names=[config.MONITORING_EXPERIMENT],
+        filter_string=f"tags.week = '{week}' and attributes.status = 'FINISHED'",
+        max_results=1,
+    )
+    if len(existing):  # reintento o rerun: no duplicar el run de la semana
+        result["mlflow_run_id"] = existing["run_id"].iat[0]
+        log.info("Semana %d ya monitoreada en MLflow (run %s)", week, result["mlflow_run_id"])
+        return result
+    with mlflow.start_run(run_name=f"week_{week:03d}") as run:
+        result["mlflow_run_id"] = run.info.run_id
         mlflow.log_metrics(
             {
                 k: float(result[k])
