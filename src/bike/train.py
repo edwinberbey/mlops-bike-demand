@@ -1,7 +1,7 @@
-"""Entrena un RandomForest sobre una ventana de semanas, lo evalúa en la semana siguiente
-(que no vio) y lo registra en MLflow.
+"""Trains a RandomForest on a window of weeks, evaluates it on the following week
+(which it hasn't seen) and registers it in MLflow.
 
-Uso dentro del contenedor:
+Usage inside the container:
     docker compose exec airflow-scheduler python -m bike.train            # v1 (bootstrap)
 """
 
@@ -36,15 +36,15 @@ def train(
     version_tags: dict[str, str] | None = None,
     run_tags: dict[str, str] | None = None,
 ) -> dict:
-    """Devuelve run_id, versión registrada y métricas del holdout."""
+    """Returns run_id, registered version and holdout metrics."""
     if holdout_week < train_start_week + train_weeks:
-        raise ValueError("El holdout debe ser posterior a la ventana de entrenamiento")
+        raise ValueError("The holdout must come after the training window")
 
     df, data_sha256 = load_hourly()
     train_df = slice_weeks(df, train_start_week, train_weeks)
     holdout_df = slice_weeks(df, holdout_week, 1)
     if train_df.empty or holdout_df.empty:
-        raise ValueError("Ventana sin datos: revisa las semanas pedidas")
+        raise ValueError("Window has no data: check the requested weeks")
     X_train, y_train = split_xy(train_df)
     X_hold, y_hold = split_xy(holdout_df)
 
@@ -86,9 +86,9 @@ def train(
         mlflow.set_tags(
             {
                 "train_start": train_start.date().isoformat(),
-                "train_end": (train_end - timedelta(days=1)).date().isoformat(),  # inclusivo
+                "train_end": (train_end - timedelta(days=1)).date().isoformat(),  # inclusive
                 "holdout_start": hold_start.date().isoformat(),
-                "holdout_end": (hold_end - timedelta(days=1)).date().isoformat(),  # inclusivo
+                "holdout_end": (hold_end - timedelta(days=1)).date().isoformat(),  # inclusive
                 "train_start_week": train_start_week,
                 "holdout_week": holdout_week,
                 "data_sha256": data_sha256,
@@ -107,8 +107,8 @@ def train(
             signature=infer_signature(X_train, model.predict(X_train.head(50))),
             input_example=X_train.head(5),
             registered_model_name=config.MODEL_NAME,
-            # MLflow 3 guarda sklearn con skops (no ejecuta código al cargar, a diferencia de
-            # pickle). Los árboles del RandomForest se declaran como tipo confiable.
+            # MLflow 3 saves sklearn models with skops (unlike pickle, loading doesn't execute
+            # code). The RandomForest's trees are declared as a trusted type.
             skops_trusted_types=SKOPS_TRUSTED_TYPES,
         )
         version = info.registered_model_version
@@ -117,7 +117,7 @@ def train(
 
     promoted = False
     if bootstrap_champion and registry.get_champion() is None:
-        registry.set_champion(version, reason="bootstrap: primer modelo registrado")
+        registry.set_champion(version, reason="bootstrap: first registered model")
         promoted = True
 
     result = {
@@ -131,7 +131,7 @@ def train(
         "baseline_holdout_mae": base_m["mae"],
         "holdout_cnt_mean": float(y_hold.mean()),
     }
-    log.info("Resultado: %s", result)
+    log.info("Result: %s", result)
     return result
 
 
@@ -141,15 +141,15 @@ def main() -> None:
     p.add_argument("--train-start-week", type=int, default=config.V1_TRAIN_START_WEEK)
     p.add_argument("--train-weeks", type=int, default=config.TRAIN_WEEKS)
     p.add_argument("--holdout-week", type=int, default=config.V1_HOLDOUT_WEEK)
-    p.add_argument("--no-bootstrap", action="store_true", help="no asignar @champion")
+    p.add_argument("--no-bootstrap", action="store_true", help="don't assign @champion")
     p.add_argument("--run-name")
     a = p.parse_args()
     r = train(a.train_start_week, a.train_weeks, a.holdout_week, not a.no_bootstrap, a.run_name)
     print(
-        f"\nrun_id={r['run_id']}  version={r['version']}  champion_nuevo={r['promoted']}\n"
+        f"\nrun_id={r['run_id']}  version={r['version']}  new_champion={r['promoted']}\n"
         f"holdout MAE={r['holdout_mae']:.2f}  RMSE={r['holdout_rmse']:.2f}  "
         f"| baseline MAE={r['baseline_holdout_mae']:.2f}  OOB MAE={r['oob_mae']:.2f}  "
-        f"train MAE={r['train_mae']:.2f}  cnt medio holdout={r['holdout_cnt_mean']:.1f}"
+        f"train MAE={r['train_mae']:.2f}  holdout mean cnt={r['holdout_cnt_mean']:.1f}"
     )
 
 

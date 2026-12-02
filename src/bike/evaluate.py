@@ -1,4 +1,4 @@
-"""Métricas de evaluación (la comparación champion vs challenger llega en Fase 5)."""
+"""Evaluation metrics (the champion vs challenger gate lives in bike.pipeline)."""
 
 from __future__ import annotations
 
@@ -13,16 +13,16 @@ def regression_metrics(y_true, y_pred) -> dict[str, float]:
     return {
         "mae": float(mean_absolute_error(y_true, y_pred)),
         "rmse": float(root_mean_squared_error(y_true, y_pred)),
-        # WAPE = sum|error| / sum(real) = MAE / demanda media: error relativo, comparable
-        # entre enero (~60 bicis/h) y verano (~300 bicis/h)
+        # WAPE = sum|error| / sum(actual) = MAE / mean demand: relative error, comparable
+        # between January (~60 bikes/h) and summer (~300 bikes/h)
         "wape": float(np.abs(y_true - y_pred).sum() / total) if total > 0 else float("nan"),
     }
 
 
 def seasonal_baseline(train_df: pd.DataFrame, target_df: pd.DataFrame, target: str = "cnt"):
-    """Predicción ingenua: media de `target` por (hr, workingday) en la ventana de train.
+    """Naive prediction: mean of `target` by (hr, workingday) over the training window.
 
-    Sin este punto de comparación, un MAE de 13.9 no dice si el modelo aporta algo.
+    Without this reference point, an MAE of 13.9 says nothing about whether the model helps.
     """
     keys = ["hr", "workingday"]
     means = train_df.groupby(keys)[target].mean().rename("pred")

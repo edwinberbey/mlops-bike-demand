@@ -1,8 +1,8 @@
-"""Lógica del pipeline semanal (la orquesta el DAG de Airflow; se testea sin Airflow).
+"""Weekly pipeline logic (orchestrated by the Airflow DAG; tested without Airflow).
 
-Cada corrida semanal procesa la semana W que acaba de terminar:
+Each weekly run processes week W, which just ended:
     simulate(W) -> monitor(W) -> decide(W) -> [train_challenger(W) -> evaluate_and_promote(W)]
-Es la misma política que bike.offline (que la eligió): las decisiones deben coincidir.
+It is the same policy as bike.offline (which selected it): decisions must match.
 """
 
 from __future__ import annotations
@@ -21,14 +21,14 @@ from bike.train import train
 log = logging.getLogger(__name__)
 
 
-# --- Semana <-> fecha de la corrida ---------------------------------------------------
-# La corrida con logical_date L (un sábado 00:00) procesa la semana que TERMINA en L:
-# semana W = [DATA_START + 7W, DATA_START + 7(W+1)) -> L = DATA_START + 7(W+1).
+# --- Week <-> run date -------------------------------------------------------------------
+# The run with logical_date L (a Saturday 00:00) processes the week that ENDS at L:
+# week W = [DATA_START + 7W, DATA_START + 7(W+1)) -> L = DATA_START + 7(W+1).
 def week_for(logical_date: date | datetime) -> int:
     d = logical_date.date() if isinstance(logical_date, datetime) else logical_date
     days = (d - config.DATA_START).days
     if days % 7:
-        raise ValueError(f"{d} no es fin de semana simulada (sábado desde {config.DATA_START})")
+        raise ValueError(f"{d} is not a simulated week end (Saturday since {config.DATA_START})")
     return days // 7 - 1
 
 
@@ -37,26 +37,26 @@ def logical_date_for(week: int) -> datetime:
     return datetime(d.year, d.month, d.day, tzinfo=UTC)
 
 
-# --- Decisión ---------------------------------------------------------------------------
+# --- Decision ---------------------------------------------------------------------------
 def decide(week: int, wape: float, engine=None) -> dict:
-    """Retrain si pasaron RETRAIN_EVERY_N_WEEKS desde el último intento, o si WAPE > umbral."""
+    """Retrain if RETRAIN_EVERY_N_WEEKS passed since the last attempt, or if WAPE > threshold."""
     engine = engine or store.get_engine()
     last = store.last_retrain_week(engine, week)
     last = config.FIRST_PRODUCTION_WEEK - 1 if last is None else last
     n = config.RETRAIN_EVERY_N_WEEKS
     by_calendar = n is not None and week - last >= n
     by_error = config.WAPE_THRESHOLD is not None and wape > config.WAPE_THRESHOLD
-    trigger = "error" if by_error else ("calendario" if by_calendar else "")
+    trigger = "error" if by_error else ("schedule" if by_calendar else "")
     return {"week": week, "retrain": bool(trigger), "trigger": trigger, "last_retrain_week": last}
 
 
 # --- Challenger ---------------------------------------------------------------------------
 def find_challenger(week: int, client: MlflowClient | None = None):
-    """Challenger ya entrenado para la semana W (para reintentos idempotentes).
+    """Challenger already trained for week W (for idempotent retries).
 
-    Se busca por el tag del RUN (se pone al crearlo) y, como respaldo, por el de la versión:
-    así una tarea que murió entre el registro y el tag de versión no deja una versión
-    huérfana que el retry duplique.
+    Looked up by the RUN tag (set when the run is created) and, as a fallback, by the version
+    tag: this way a task that died between registration and the version tag doesn't leave an
+    orphan version that the retry would duplicate.
     """
     client = client or MlflowClient()
     exp = client.get_experiment_by_name(config.EXPERIMENT_NAME)
@@ -78,11 +78,11 @@ def find_challenger(week: int, client: MlflowClient | None = None):
 
 
 def train_challenger(week: int) -> dict:
-    """Entrena con [W-k, W-1] y lo evalúa en W. Idempotente: si ya existe, lo reutiliza."""
+    """Trains on [W-k, W-1] and evaluates on W. Idempotent: reuses it if it already exists."""
     mv = find_challenger(week)
     if mv is not None:
         mae = MlflowClient().get_run(mv.run_id).data.metrics["holdout_mae"]
-        log.info("Challenger de la semana %d ya existe: v%s", week, mv.version)
+        log.info("Challenger for week %d already exists: v%s", week, mv.version)
         return {"week": week, "version": str(mv.version), "mae": mae, "reused": True}
     r = train(
         train_start_week=week - config.TRAIN_WEEKS,
@@ -102,7 +102,7 @@ def _api(client: httpx.Client | None) -> httpx.Client:
 
 
 def reload_api(expected_version: str, client: httpx.Client | None = None, attempts: int = 3):
-    """POST /reload con expected_version y verificación en /health. Reintenta con backoff."""
+    """POST /reload with expected_version and a check on /health. Retries with backoff."""
     c = _api(client)
     headers = {"X-Reload-Token": os.environ.get("RELOAD_TOKEN", "")}
     last_err = None
@@ -112,16 +112,16 @@ def reload_api(expected_version: str, client: httpx.Client | None = None, attemp
             r.raise_for_status()
             served = c.get("/health").json()["model_version"]
             if served != str(expected_version):
-                raise RuntimeError(f"/health sirve v{served}, se esperaba v{expected_version}")
+                raise RuntimeError(f"/health serves v{served}, expected v{expected_version}")
             return
-        except Exception as e:  # noqa: BLE001 - se reintenta cualquier fallo
+        except Exception as e:  # noqa: BLE001 - any failure is retried
             last_err = e
-            log.warning("reload intento %d/%d falló: %s", i + 1, attempts, e)
+            log.warning("reload attempt %d/%d failed: %s", i + 1, attempts, e)
             time.sleep(2**i)
-    raise RuntimeError(f"/reload falló tras {attempts} intentos: {last_err}")
+    raise RuntimeError(f"/reload failed after {attempts} attempts: {last_err}")
 
 
-# --- Gate + promoción -------------------------------------------------------------------
+# --- Gate + promotion -------------------------------------------------------------------
 def evaluate_and_promote(
     week: int,
     challenger: dict,
@@ -131,38 +131,38 @@ def evaluate_and_promote(
     engine=None,
     api_client: httpx.Client | None = None,
 ) -> dict:
-    """Promueve si el challenger mejora el MAE del champion en W por >= PROMOTION_MARGIN.
+    """Promotes if the challenger beats the champion's MAE on W by >= PROMOTION_MARGIN.
 
-    Idempotente: si la semana ya tiene decisión registrada, la devuelve. Si /reload falla
-    después de mover el alias, devuelve el alias a la versión anterior y falla en voz alta.
+    Idempotent: if the week already has a recorded decision, returns it. If /reload fails
+    after moving the alias, reverts the alias to the previous version and fails loudly.
     """
     engine = engine or store.get_engine()
     done = store.get_retrain(engine, week)
     if done is not None:
-        log.info("Semana %d ya decidida: %s", week, done)
+        log.info("Week %d already decided: %s", week, done)
         return {k: (v.isoformat() if isinstance(v, datetime) else v) for k, v in done.items()}
 
     margin = config.PROMOTION_MARGIN or 0.0
     promoted = challenger["mae"] < champion_mae * (1 - margin)
     if promoted:
         reason = (
-            f"semana {week}: MAE {challenger['mae']:.2f} < {champion_mae:.2f} del champion "
-            f"v{champion_version} (margen {margin:.0%}, disparo por {trigger})"
+            f"week {week}: MAE {challenger['mae']:.2f} < {champion_mae:.2f} of champion "
+            f"v{champion_version} (margin {margin:.0%}, triggered by {trigger})"
         )
         registry.set_champion(challenger["version"], reason)
         try:
             reload_api(challenger["version"], api_client)
         except Exception:
-            # Rollback simétrico: alias Y API vuelven a la versión anterior. Si el POST /reload
-            # sí cambió el modelo pero /health falló, sin esto quedarían desalineados.
-            registry.set_champion(champion_version, f"rollback: /reload falló en semana {week}")
+            # Symmetric rollback: alias AND API revert to the previous version. If POST /reload
+            # did change the model but /health failed, they'd be out of sync without this.
+            registry.set_champion(champion_version, f"rollback: /reload failed in week {week}")
             try:
                 reload_api(champion_version, api_client, attempts=1)
-            except Exception as e:  # noqa: BLE001 - best effort; simulate() lo detecta después
+            except Exception as e:  # noqa: BLE001 - best effort; simulate() detects it later
                 log.error(
-                    "No se pudo recargar v%s en la API tras el rollback: %s", champion_version, e
+                    "Could not reload v%s in the API after the rollback: %s", champion_version, e
                 )
-            log.error("Rollback de @champion a v%s", champion_version)
+            log.error("Rolled back @champion to v%s", champion_version)
             raise
     row = {
         "week": week,
@@ -175,5 +175,5 @@ def evaluate_and_promote(
         "decided_at": datetime.now(UTC),
     }
     store.record_retrain(engine, row)
-    log.info("Decisión semana %d: %s", week, row)
+    log.info("Week %d decision: %s", week, row)
     return {**row, "decided_at": row["decided_at"].isoformat()}

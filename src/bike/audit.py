@@ -1,8 +1,9 @@
-"""Auditoría: ¿el DAG tomó las mismas decisiones que la corrida offline que eligió la política?
+"""Audit: did the DAG make the same decisions as the offline run that selected the policy?
 
-Compara, semana a semana, el MAE servido, si hubo retrain (y por qué) y si se promovió.
+Compares, week by week, the served MAE, whether there was a retrain (and why) and whether
+the challenger was promoted.
 
-Uso dentro del contenedor:
+Usage inside the container:
     docker compose exec airflow-scheduler python -m bike.audit
 """
 
@@ -17,6 +18,9 @@ from bike import config, store
 from bike.data import load_hourly
 from bike.offline import simulate_policy
 
+# Rows written before the code was translated to English say "calendario".
+LEGACY_TRIGGERS = {"calendario": "schedule"}
+
 
 def dag_decisions(engine=None) -> pd.DataFrame:
     engine = engine or store.get_engine()
@@ -30,7 +34,7 @@ def dag_decisions(engine=None) -> pd.DataFrame:
         maes = pd.read_sql(q, conn)
         log = pd.read_sql(select(store.retrain_log), conn)
     out = maes.merge(log[["week", "trigger", "promoted"]], on="week", how="left")
-    out["trigger"] = out["trigger"].fillna("")
+    out["trigger"] = out["trigger"].fillna("").replace(LEGACY_TRIGGERS)
     out["promoted"] = out["promoted"].fillna(False).astype(bool)
     return out
 
@@ -64,9 +68,9 @@ def main() -> None:
             "promoted_dag", "promoted_offline", "match"]  # fmt: skip
     print(m[cols].to_string(index=False, float_format=lambda v: f"{v:.2f}"))
     bad = m[~m["match"]]
-    print(f"\nsemanas={len(m)}  coinciden={int(m['match'].sum())}  difieren={len(bad)}")
+    print(f"\nweeks={len(m)}  match={int(m['match'].sum())}  differ={len(bad)}")
     if len(bad):
-        raise SystemExit(f"Semanas que difieren: {list(bad['week'])}")
+        raise SystemExit(f"Weeks that differ: {list(bad['week'])}")
 
 
 if __name__ == "__main__":

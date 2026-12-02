@@ -1,4 +1,4 @@
--- Se ejecuta solo la primera vez que se crea el volumen de Postgres.
+-- Runs only the first time the Postgres volume is created.
 CREATE DATABASE mlflow;
 CREATE DATABASE airflow;
-CREATE DATABASE bike;   -- log de predicciones y valores reales (Fase 4)
+CREATE DATABASE bike;   -- prediction and actual value log (Phase 4)

@@ -148,7 +148,7 @@ src/bike/      config, data, features, train, evaluate, registry,
                store (Postgres), simulate, monitor (Evidently), offline, pipeline, audit
 api/           FastAPI que sirve @champion
 airflow/dags/  weekly_pipeline.py (orquesta bike.pipeline)
-tests/         35 tests: sqlite + datos sintéticos, sin servicios externos
+tests/         36 tests: sqlite + datos sintéticos, sin servicios externos
 infra/         Dockerfile de MLflow, init de Postgres
 requirements/  ml.lock (todas las imágenes), constraints de Airflow, dev.txt
 ```

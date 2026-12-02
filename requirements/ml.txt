@@ -1,6 +1,6 @@
-# Librerías de ML compartidas (primer nivel). NO instalar desde aquí:
-# las imágenes y CI instalan requirements/ml.lock (todas las dependencias fijadas).
-# Si cambias algo aquí, regenera el lock:
+# Shared ML libraries (top level). Do NOT install from here:
+# images and CI install requirements/ml.lock (all dependencies pinned).
+# If you change anything here, regenerate the lock:
 #   uv pip compile requirements/ml.txt -c requirements/constraints-airflow-3.3.1-py3.12.txt \
 #     --python-version 3.12 --no-header --no-annotate -o requirements/ml.lock
 mlflow==3.18.0

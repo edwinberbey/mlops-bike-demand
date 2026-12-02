@@ -1,4 +1,4 @@
-"""Definición de columnas: qué usa el modelo, qué se monitorea y qué se descarta."""
+"""Column definitions: what the model uses, what is monitored and what is dropped."""
 
 from __future__ import annotations
 
@@ -6,9 +6,9 @@ import pandas as pd
 
 TARGET = "cnt"
 
-# casual + registered == cnt: si entran como features, el modelo "acierta" sin aprender nada.
+# casual + registered == cnt: as features, the model would "get it right" without learning.
 LEAKAGE = ["casual", "registered"]
-# instant es un ID secuencial: siempre haría drift y no aporta señal.
+# instant is a sequential ID: it would always drift and carries no signal.
 ID_COLS = ["instant"]
 DATE_COLS = ["dteday", "timestamp"]
 
@@ -16,28 +16,28 @@ CATEGORICAL = ["season", "yr", "mnth", "hr", "holiday", "weekday", "workingday",
 NUMERICAL = ["temp", "atemp", "hum", "windspeed"]
 MODEL_FEATURES = CATEGORICAL + NUMERICAL
 
-# Drift (Fase 4) = DIAGNÓSTICO, no alerta: solo clima. Las columnas de calendario (yr, mnth,
-# season, hr, weekday, workingday, holiday) cambian por construcción entre ventanas de 3
-# semanas. Incluso con solo clima, el drift saltó en 5/5 semanas (también en la de menor
-# error), así que no predice la degradación: el disparador del retrain es el WAPE.
+# Drift (Phase 4) = DIAGNOSTIC, not an alert: weather only. Calendar columns (yr, mnth,
+# season, hr, weekday, workingday, holiday) change by construction between 3-week windows.
+# Even with weather only, drift fired in 5/5 weeks (including the lowest-error one), so it
+# doesn't predict degradation: the retrain trigger is WAPE.
 DRIFT_CATEGORICAL = ["weathersit"]
 DRIFT_NUMERICAL = NUMERICAL
 
 
 def to_model_input(df: pd.DataFrame) -> pd.DataFrame:
-    """Contrato de entrada del modelo: columnas MODEL_FEATURES, en ese orden, en float64.
+    """Model input contract: MODEL_FEATURES columns, in that order, as float64.
 
-    La firma de MLflow declara todas las features como double. MLflow 3.18 rechaza int64
-    contra double ("Failed to enforce schema"), así que train Y serving pasan por aquí.
+    The MLflow signature declares every feature as double. MLflow 3.18 rejects int64
+    against double ("Failed to enforce schema"), so both training AND serving go through here.
     """
     missing = [c for c in MODEL_FEATURES if c not in df.columns]
     if missing:
-        raise KeyError(f"Faltan columnas: {missing}")
+        raise KeyError(f"Missing columns: {missing}")
     return df[MODEL_FEATURES].astype("float64")
 
 
 def split_xy(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
-    """Devuelve (X, y) con X según el contrato de to_model_input."""
+    """Returns (X, y), with X following the to_model_input contract."""
     if TARGET not in df.columns:
-        raise KeyError(f"Falta la columna objetivo {TARGET!r}")
+        raise KeyError(f"Missing target column {TARGET!r}")
     return to_model_input(df), df[TARGET].astype("float64")

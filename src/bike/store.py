@@ -1,4 +1,4 @@
-"""Log de predicciones + valor real (base `bike` en Postgres; sqlite en tests)."""
+"""Prediction + actual value log (`bike` database in Postgres; sqlite in tests)."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ metadata = MetaData()
 predictions = Table(
     "predictions",
     metadata,
-    Column("ts", DateTime, primary_key=True),  # hora predicha: una fila por hora
+    Column("ts", DateTime, primary_key=True),  # predicted hour: one row per hour
     Column("week", Integer, nullable=False, index=True),
     Column("y_pred", Float, nullable=False),
     Column("y_true", Float, nullable=False),
@@ -35,12 +35,12 @@ predictions = Table(
 )
 
 
-# Una fila por semana en que se intentó un retrain: estado del calendario + auditoría
+# One row per week with a retrain attempt: schedule state + audit trail
 retrain_log = Table(
     "retrain_log",
     metadata,
     Column("week", Integer, primary_key=True),
-    Column("trigger", String(16), nullable=False),  # "calendario" | "error"
+    Column("trigger", String(16), nullable=False),  # "schedule" | "error" (old rows: "calendario")
     Column("champion_version", String(16), nullable=False),
     Column("champion_mae", Float, nullable=False),
     Column("challenger_version", String(16), nullable=False),
@@ -71,7 +71,7 @@ def _upsert(engine: Engine, table: Table, key: str, rows: list[dict]) -> int:
 
 
 def upsert_predictions(engine: Engine, rows: list[dict]) -> int:
-    """Inserta o reemplaza por `ts`: re-ejecutar una semana no duplica filas."""
+    """Inserts or replaces by `ts`: re-running a week doesn't duplicate rows."""
     return _upsert(engine, predictions, "ts", rows)
 
 
@@ -86,7 +86,7 @@ def get_retrain(engine: Engine, week: int) -> dict | None:
 
 
 def last_retrain_week(engine: Engine, before_week: int) -> int | None:
-    """Última semana < before_week con intento de retrain (para el calendario)."""
+    """Last week < before_week with a retrain attempt (for the schedule)."""
     q = select(func.max(retrain_log.c.week)).where(retrain_log.c.week < before_week)
     with engine.connect() as conn:
         return conn.execute(q).scalar()

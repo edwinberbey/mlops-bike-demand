@@ -1,5 +1,5 @@
-# mlops-bike-demand — Fase 1: Postgres + MLflow + Airflow 3 (LocalExecutor)
-# Basado en el docker-compose oficial de Airflow 3.3.1, sin redis/worker/flower/triggerer.
+# mlops-bike-demand: Postgres + MLflow + Airflow 3 (LocalExecutor) + API
+# Based on the official Airflow 3.3.1 docker-compose, without redis/worker/flower/triggerer.
 
 x-airflow-common: &airflow-common
   build:
@@ -17,20 +17,20 @@ x-airflow-common: &airflow-common
     AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET}
     AIRFLOW__API_AUTH__JWT_ISSUER: airflow
     AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: 'true'
-    # Código del proyecto importable desde los DAGs: `from bike import ...`
+    # Project code importable from the DAGs: `from bike import ...`
     PYTHONPATH: /opt/airflow/src
     MLFLOW_TRACKING_URI: http://mlflow:5000
-    # Commit del código para los tags de MLflow (la imagen no trae .git):
+    # Code commit for the MLflow tags (the image has no .git):
     #   GIT_SHA=$(git rev-parse --short HEAD) docker compose up -d
     GIT_SHA: ${GIT_SHA:-unknown}
     MODEL_NAME: ${MODEL_NAME:-bike-demand}
     BIKE_DB_URI: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres/bike
     API_URL: http://api:8000
     RELOAD_TOKEN: ${RELOAD_TOKEN}
-    # Última semana que procesa el DAG (103 = dic 2012). Probar primero con 12.
+    # Last week processed by the DAG (103 = Dec 2012). Try 12 first.
     BIKE_LAST_WEEK: ${BIKE_LAST_WEEK:-103}
   volumes:
-    # Bind mounts del repo (WSL): código que editas + carpetas de salida
+    # Repo bind mounts (WSL): the code you edit + output folders
     - ./airflow/dags:/opt/airflow/dags
     - ./src:/opt/airflow/src
     - ./scripts:/opt/airflow/scripts
@@ -39,7 +39,7 @@ x-airflow-common: &airflow-common
     - ./pyproject.toml:/opt/airflow/pyproject.toml:ro
     - ./data:/opt/airflow/data
     - ./reports:/opt/airflow/reports
-    # Logs en named volume (muchas escrituras chicas)
+    # Logs on a named volume (lots of small writes)
     - airflow-logs:/opt/airflow/logs
   user: "${AIRFLOW_UID:-50000}:0"
   depends_on: &airflow-common-depends-on
@@ -59,7 +59,7 @@ services:
       - postgres-data:/var/lib/postgresql/data
       - ./infra/postgres:/docker-entrypoint-initdb.d:ro
     ports:
-      - "127.0.0.1:5433:5432"   # solo localhost; 5433 para no chocar con un Postgres local
+      - "127.0.0.1:5433:5432"   # localhost only; 5433 to avoid clashing with a local Postgres
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
       interval: 10s
@@ -175,7 +175,7 @@ services:
       mlflow:
         condition: service_healthy
     healthcheck:
-      # 503 (unhealthy) mientras no haya @champion cargado
+      # 503 (unhealthy) until a @champion is loaded
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 15s
       timeout: 5s

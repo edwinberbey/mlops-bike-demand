@@ -1,4 +1,4 @@
-"""Model Registry: quién es el champion y cómo se mueve el alias."""
+"""Model Registry: who the champion is and how the alias moves."""
 
 from __future__ import annotations
 
@@ -18,17 +18,17 @@ def get_champion(client: MlflowClient | None = None) -> ModelVersion | None:
     try:
         return client.get_model_version_by_alias(config.MODEL_NAME, config.CHAMPION_ALIAS)
     except MlflowException as e:
-        # Modelo inexistente: RESOURCE_DOES_NOT_EXIST.
-        # Alias inexistente: INVALID_PARAMETER_VALUE.
-        # (verificado en MLflow 3.18). Cualquier otro error (server caído, auth) se relanza:
-        # si no, una caída se leería como "no hay champion" y se promovería cualquier modelo.
+        # Missing model: RESOURCE_DOES_NOT_EXIST.
+        # Missing alias: INVALID_PARAMETER_VALUE.
+        # (verified on MLflow 3.18). Any other error (server down, auth) is re-raised:
+        # otherwise an outage would read as "no champion" and any model would get promoted.
         if e.error_code in _NOT_FOUND_CODES:
             return None
         raise
 
 
 def set_champion(version: str | int, reason: str, client: MlflowClient | None = None) -> None:
-    """Mueve @champion a `version` y deja constancia del motivo en la versión."""
+    """Moves @champion to `version` and records the reason on the version."""
     client = client or MlflowClient()
     client.set_registered_model_alias(config.MODEL_NAME, config.CHAMPION_ALIAS, str(version))
     client.set_model_version_tag(config.MODEL_NAME, str(version), "promotion_reason", reason)

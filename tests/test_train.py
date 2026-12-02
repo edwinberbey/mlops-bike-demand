@@ -1,4 +1,4 @@
-"""Entrena contra un MLflow local (file store) para verificar registro, alias y determinismo."""
+"""Trains against a local MLflow (file store) to verify registration, alias and determinism."""
 
 import mlflow
 import pytest
@@ -24,7 +24,7 @@ def test_train_registers_and_bootstraps_champion(raw_dir, local_mlflow):
     assert r1["promoted"] is True and str(r1["version"]) == "1"
     assert str(registry.get_champion().version) == "1"
 
-    # Segunda corrida: mismo seed => mismas métricas; no roba el alias
+    # Second run: same seed => same metrics; doesn't steal the alias
     r2 = train()
     assert r2["promoted"] is False and str(r2["version"]) == "2"
     assert r2["holdout_mae"] == pytest.approx(r1["holdout_mae"])
@@ -40,7 +40,7 @@ def test_train_registers_and_bootstraps_champion(raw_dir, local_mlflow):
 
 
 def test_champion_loads_by_alias_and_predicts(raw_dir, local_mlflow):
-    """Lo mismo que hará la API: cargar models:/<nombre>@champion y predecir."""
+    """What the API will do: load models:/<name>@champion and predict."""
     from bike.data import load_hourly, slice_weeks
     from bike.features import split_xy
     from bike.train import train
@@ -54,7 +54,7 @@ def test_champion_loads_by_alias_and_predicts(raw_dir, local_mlflow):
 
 
 def test_raw_int64_input_is_rejected_but_contract_works(raw_dir, local_mlflow):
-    """Un cliente manda hr=8 (int64): sin to_model_input MLflow lo rechaza."""
+    """A client sends hr=8 (int64): without to_model_input MLflow rejects it."""
     from bike.data import load_hourly, slice_weeks
     from bike.features import MODEL_FEATURES, to_model_input
     from bike.train import train
@@ -62,7 +62,7 @@ def test_raw_int64_input_is_rejected_but_contract_works(raw_dir, local_mlflow):
     train()
     model = mlflow.pyfunc.load_model(f"models:/{config.MODEL_NAME}@{config.CHAMPION_ALIAS}")
     df, _ = load_hourly()
-    raw = slice_weeks(df, 4, 1)  # columnas int64 como vienen del CSV / JSON
+    raw = slice_weeks(df, 4, 1)  # int64 columns as they come from the CSV / JSON
     assert raw["hr"].dtype.kind == "i"
     with pytest.raises(mlflow.exceptions.MlflowException):
         model.predict(raw[MODEL_FEATURES])

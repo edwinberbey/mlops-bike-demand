@@ -1,13 +1,13 @@
-"""Pipeline semanal de bike-demand: producción simulada, monitoreo y retrain champion/challenger.
+"""bike-demand weekly pipeline: simulated production, monitoring and champion/challenger retrain.
 
-Cada corrida (sábado 00:00 de 2011-2012) procesa la semana que acaba de terminar:
+Each run (Saturday 00:00, 2011-2012) processes the week that just ended:
 
-    simulate -> monitor -> decide -> branch --(sí)--> retrain.train_challenger
+    simulate -> monitor -> decide -> branch -(yes)--> retrain.train_challenger
                                             |                   -> retrain.evaluate_and_promote
                                             \\-(no)--> skip_retrain
 
-La lógica vive en `bike.pipeline` (testeada sin Airflow) y es la misma política que eligió
-`bike.offline`. Para correr pocas semanas primero: BIKE_LAST_WEEK=12 en .env.
+The logic lives in `bike.pipeline` (tested without Airflow) and is the same policy that
+`bike.offline` selected. To run only a few weeks first: BIKE_LAST_WEEK=12 in .env.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from airflow.sdk import dag, get_current_context, task, task_group
 from bike import config
 from bike.pipeline import logical_date_for, week_for
 
-LAST_WEEK = int(os.environ.get("BIKE_LAST_WEEK", "103"))  # 103 = última semana completa
+LAST_WEEK = int(os.environ.get("BIKE_LAST_WEEK", "103"))  # 103 = last complete week
 
 
 def _week() -> int:
@@ -29,13 +29,13 @@ def _week() -> int:
 
 @dag(
     dag_id="bike_weekly_pipeline",
-    schedule="0 0 * * 6",  # sábados: 2011-01-01 fue sábado, las semanas simuladas también
-    start_date=logical_date_for(config.FIRST_PRODUCTION_WEEK),  # 2011-02-05 -> semana 4
+    schedule="0 0 * * 6",  # Saturdays: 2011-01-01 was one, so every simulated week ends on one
+    start_date=logical_date_for(config.FIRST_PRODUCTION_WEEK),  # 2011-02-05 -> week 4
     end_date=logical_date_for(LAST_WEEK),
-    catchup=True,  # en Airflow 3 el default es False
+    catchup=True,  # defaults to False in Airflow 3
     max_active_runs=1,
     default_args={
-        "depends_on_past": True,  # la semana W+1 no corre si W falló
+        "depends_on_past": True,  # week W+1 doesn't run if W failed
         "retries": 2,
         "retry_delay": timedelta(seconds=20),
     },

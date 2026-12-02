@@ -1,14 +1,14 @@
-"""API de inferencia: sirve el modelo que apunta el alias @champion en MLflow.
+"""Inference API: serves the model that the @champion alias points to in MLflow.
 
 Endpoints:
-    GET  /health      -> 200 si hay modelo cargado, 503 si no
-    GET  /model-info  -> versión servida, run_id, métricas del holdout
-    POST /predict     -> predicciones para una o más horas (con request_id y ts por fila)
-    POST /reload      -> vuelve a resolver @champion y cambia el modelo sin reiniciar
-                         (requiere X-Reload-Token si RELOAD_TOKEN está definido)
+    GET  /health      -> 200 if a model is loaded, 503 otherwise
+    GET  /model-info  -> served version, run_id, holdout metrics
+    POST /predict     -> predictions for one or more hours (with request_id and ts per row)
+    POST /reload      -> re-resolves @champion and swaps the model without restarting
+                         (requires X-Reload-Token if RELOAD_TOKEN is set)
 
-La API NO escribe en base de datos: quien llama (el script de simulación) guarda
-predicción + valor real. Así una caída de Postgres no tumba el serving.
+The API does NOT write to the database: the caller (the simulation script) stores
+prediction + actual value. This way a Postgres outage doesn't take serving down.
 """
 
 from __future__ import annotations
@@ -38,23 +38,23 @@ logging.basicConfig(level=logging.INFO, format="%(message)s")
 METRIC_KEYS = ["holdout_mae", "holdout_rmse", "baseline_holdout_mae", "oob_mae"]
 
 
-# --- Contrato de la API (validación de rangos según el dataset UCI) ---
+# --- API contract (range validation based on the UCI dataset) ---
 class HourFeatures(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     ts: datetime | None = Field(
-        default=None, description="Hora que se predice; se devuelve tal cual para unir con el real"
+        default=None, description="Hour being predicted; echoed back to join with the actual value"
     )
-    season: int = Field(ge=1, le=4, description="1 invierno, 2 primavera, 3 verano, 4 otoño")
+    season: int = Field(ge=1, le=4, description="1 winter, 2 spring, 3 summer, 4 fall")
     yr: int = Field(ge=0, le=1, description="0 = 2011, 1 = 2012")
     mnth: int = Field(ge=1, le=12)
     hr: int = Field(ge=0, le=23)
     holiday: int = Field(ge=0, le=1)
     weekday: int = Field(ge=0, le=6)
     workingday: int = Field(ge=0, le=1)
-    weathersit: int = Field(ge=1, le=4, description="1 despejado ... 4 lluvia/nieve fuerte")
-    temp: float = Field(ge=0, le=1, description="temperatura normalizada")
-    atemp: float = Field(ge=0, le=1, description="sensación térmica normalizada")
+    weathersit: int = Field(ge=1, le=4, description="1 clear ... 4 heavy rain/snow")
+    temp: float = Field(ge=0, le=1, description="normalized temperature")
+    atemp: float = Field(ge=0, le=1, description="normalized feels-like temperature")
     hum: float = Field(ge=0, le=1)
     windspeed: float = Field(ge=0, le=1)
 
@@ -76,7 +76,7 @@ class PredictResponse(BaseModel):
     predictions: list[Prediction]
 
 
-# --- Modelo servido: se cambia de forma atómica ---
+# --- Served model: swapped atomically ---
 @dataclass(frozen=True)
 class Served:
     model: object
@@ -91,19 +91,19 @@ class VersionMismatch(Exception):
 
 
 _served: Served | None = None
-_swap_lock = threading.Lock()  # protege la asignación de _served
-_reload_lock = threading.Lock()  # serializa recargas completas (dos /reload no se cruzan)
+_swap_lock = threading.Lock()  # guards the assignment of _served
+_reload_lock = threading.Lock()  # serializes full reloads (two /reload calls don't interleave)
 
 
 def _load_champion(expected_version: str | None = None) -> Served:
     mv = registry.get_champion()
     if mv is None:
-        raise RuntimeError(f"No hay alias @{config.CHAMPION_ALIAS} en {config.MODEL_NAME}")
+        raise RuntimeError(f"No @{config.CHAMPION_ALIAS} alias on {config.MODEL_NAME}")
     if expected_version is not None and str(mv.version) != str(expected_version):
         raise VersionMismatch(
-            f"@{config.CHAMPION_ALIAS} apunta a v{mv.version}, se esperaba v{expected_version}"
+            f"@{config.CHAMPION_ALIAS} points to v{mv.version}, expected v{expected_version}"
         )
-    # Se carga por versión (no por alias) para que lo servido sea exactamente lo resuelto.
+    # Loaded by version (not by alias) so what is served is exactly what was resolved.
     model = mlflow.pyfunc.load_model(f"models:/{config.MODEL_NAME}/{mv.version}")
     run_metrics = MlflowClient().get_run(mv.run_id).data.metrics
     return Served(
@@ -118,16 +118,16 @@ def _load_champion(expected_version: str | None = None) -> Served:
 def _swap_in_champion(expected_version: str | None = None) -> tuple[str | None, str]:
     global _served
     with _reload_lock:
-        new = _load_champion(expected_version)  # si falla, _served no se toca
+        new = _load_champion(expected_version)  # on failure, _served is left untouched
         with _swap_lock:
             old, _served = _served, new
     return (old.version if old else None), new.version
 
 
 def _current() -> Served:
-    served = _served  # una sola lectura por request: nunca mezcla modelos
+    served = _served  # a single read per request: never mixes models
     if served is None:
-        raise HTTPException(503, "Modelo no cargado: entrena y asigna @champion, luego /reload")
+        raise HTTPException(503, "Model not loaded: train and assign @champion, then call /reload")
     return served
 
 
@@ -136,7 +136,7 @@ async def lifespan(app: FastAPI):
     try:
         _, version = _swap_in_champion()
         log.info(json.dumps({"event": "startup", "model_version": version}))
-    except Exception as e:  # la API arranca igual; /health responde 503 hasta que haya modelo
+    except Exception as e:  # the API starts anyway; /health returns 503 until a model exists
         log.warning(json.dumps({"event": "startup_without_model", "error": str(e)}))
     yield
 
@@ -168,14 +168,14 @@ def predict(req: PredictRequest):
     t0 = time.perf_counter()
     served = _current()
     rows = [i.model_dump() for i in req.instances]
-    preds = served.model.predict(to_model_input(pd.DataFrame(rows)))  # ts no entra al modelo
+    preds = served.model.predict(to_model_input(pd.DataFrame(rows)))  # ts doesn't go into the model
     resp = PredictResponse(
         request_id=str(uuid.uuid4()),
         served_at=datetime.now(UTC),
         model_name=config.MODEL_NAME,
         model_version=served.version,
         predictions=[
-            Prediction(ts=r["ts"], y_pred=max(0.0, float(p)))  # la demanda no es negativa
+            Prediction(ts=r["ts"], y_pred=max(0.0, float(p)))  # demand is never negative
             for r, p in zip(rows, preds, strict=True)
         ],
     )
@@ -200,12 +200,12 @@ def reload(
 ):
     token = os.environ.get("RELOAD_TOKEN")
     if token and x_reload_token != token:
-        raise HTTPException(401, "X-Reload-Token inválido o ausente")
+        raise HTTPException(401, "Invalid or missing X-Reload-Token")
     try:
         old, new = _swap_in_champion(expected_version)
     except VersionMismatch as e:
         raise HTTPException(409, str(e)) from e
     except Exception as e:
-        raise HTTPException(503, f"No se pudo cargar el champion: {e}") from e
+        raise HTTPException(503, f"Could not load the champion: {e}") from e
     log.info(json.dumps({"event": "reload", "previous_version": old, "current_version": new}))
     return {"previous_version": old, "current_version": new, "changed": old != new}
