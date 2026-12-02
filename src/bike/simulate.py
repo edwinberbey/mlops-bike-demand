@@ -14,12 +14,23 @@ from datetime import datetime
 import httpx
 import pandas as pd
 
-from bike import config, store
+from bike import config, registry, store
 from bike.data import load_hourly, slice_weeks
 from bike.evaluate import regression_metrics
 from bike.features import MODEL_FEATURES, TARGET
 
 log = logging.getLogger(__name__)
+
+
+def check_serving_matches_registry(client: httpx.Client) -> str:
+    """Invariante: la API sirve exactamente el @champion del registry. Si no, falla antes de
+    predecir (un split-brain no debe pasar en silencio a las métricas de la semana)."""
+    served = client.get("/health").json().get("model_version")
+    mv = registry.get_champion()
+    expected = None if mv is None else str(mv.version)
+    if served != expected:
+        raise RuntimeError(f"La API sirve v{served} pero @champion es v{expected}: haz /reload")
+    return served
 
 
 def simulate_week(
@@ -47,6 +58,7 @@ def simulate_week(
     if wk.empty:
         raise ValueError(f"La semana {week} no tiene datos")
     client = client or httpx.Client(base_url=config.API_URL, timeout=60)
+    check_serving_matches_registry(client)
 
     # to_json convierte numpy -> tipos JSON nativos (int sigue siendo int)
     instances = json.loads(

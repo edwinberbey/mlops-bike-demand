@@ -2,9 +2,9 @@
 
 Cada corrida (sábado 00:00 de 2011-2012) procesa la semana que acaba de terminar:
 
-    simulate -> monitor -> decide --(sí)--> retrain.train_challenger
-                                  |                   -> retrain.evaluate_and_promote
-                                  \\-(no)--> skip_retrain
+    simulate -> monitor -> decide -> branch --(sí)--> retrain.train_challenger
+                                            |                   -> retrain.evaluate_and_promote
+                                            \\-(no)--> skip_retrain
 
 La lógica vive en `bike.pipeline` (testeada sin Airflow) y es la misma política que eligió
 `bike.offline`. Para correr pocas semanas primero: BIKE_LAST_WEEK=12 en .env.
@@ -56,20 +56,22 @@ def bike_weekly_pipeline():
         r = monitor_week(_week())
         return {k: r[k] for k in ("week", "model_version", "mae", "wape", "drift_share")}
 
-    @task.branch
-    def decide(mon: dict) -> str:
+    @task
+    def decide(mon: dict) -> dict:
         from bike.pipeline import decide as decide_fn
 
-        d = decide_fn(mon["week"], mon["wape"])
-        get_current_context()["ti"].xcom_push(key="decision", value=d)
-        return "retrain.train_challenger" if d["retrain"] else "skip_retrain"
+        return decide_fn(mon["week"], mon["wape"])
+
+    @task.branch
+    def branch(decision: dict) -> str:
+        return "retrain.train_challenger" if decision["retrain"] else "skip_retrain"
 
     @task
     def skip_retrain() -> None:
         return None
 
     @task_group(group_id="retrain")
-    def retrain(mon: dict):
+    def retrain(mon: dict, decision: dict):
         @task
         def train_challenger() -> dict:
             from bike.pipeline import train_challenger as train_fn
@@ -77,23 +79,22 @@ def bike_weekly_pipeline():
             return train_fn(_week())
 
         @task
-        def evaluate_and_promote(challenger: dict, mon: dict) -> dict:
+        def evaluate_and_promote(challenger: dict, mon: dict, decision: dict) -> dict:
             from bike.pipeline import evaluate_and_promote as promote_fn
 
-            d = get_current_context()["ti"].xcom_pull(task_ids="decide", key="decision")
             return promote_fn(
                 week=mon["week"],
                 challenger=challenger,
                 champion_mae=mon["mae"],
                 champion_version=mon["model_version"],
-                trigger=d["trigger"],
+                trigger=decision["trigger"],
             )
 
-        evaluate_and_promote(train_challenger(), mon)
+        evaluate_and_promote(train_challenger(), mon, decision)
 
     mon = monitor(simulate())
-    branch = decide(mon)
-    branch >> [retrain(mon), skip_retrain()]
+    decision = decide(mon)
+    branch(decision) >> [retrain(mon, decision), skip_retrain()]
 
 
 dag = bike_weekly_pipeline()

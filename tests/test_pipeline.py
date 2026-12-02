@@ -1,6 +1,7 @@
 """Fase 5: mapeo semana<->fecha, decisión, challenger idempotente, gate, reload y rollback."""
 
 import importlib
+import os
 import sys
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -122,7 +123,10 @@ def test_rollback_when_reload_fails(env):
 
 
 def test_dag_structure():
-    pytest.importorskip("airflow.sdk")
+    if os.environ.get("REQUIRE_AIRFLOW"):  # en CI (imagen de Airflow) el skip sería un falso verde
+        import airflow.sdk  # noqa: F401
+    else:
+        pytest.importorskip("airflow.sdk")
     # repo: airflow/dags ; contenedor de Airflow: /opt/airflow/dags
     dags_dir = next(d for d in (ROOT / "airflow" / "dags", ROOT / "dags") if d.is_dir())
     sys.path.insert(0, str(dags_dir))
@@ -133,8 +137,58 @@ def test_dag_structure():
     dag = mod.dag
     assert dag.dag_id == "bike_weekly_pipeline" and dag.catchup and dag.max_active_runs == 1
     assert set(dag.task_ids) == {
-        "simulate", "monitor", "decide", "skip_retrain",
+        "simulate", "monitor", "decide", "branch", "skip_retrain",
         "retrain.train_challenger", "retrain.evaluate_and_promote",
     }  # fmt: skip
+    # la decisión llega explícita (dependencia visible en el grafo, no un xcom_pull oculto)
+    assert "decide" in dag.get_task("retrain.evaluate_and_promote").upstream_task_ids
     assert dag.start_date == logical_date_for(config.FIRST_PRODUCTION_WEEK)
     assert all(t.depends_on_past for t in dag.tasks)
+
+
+def test_rollback_also_reloads_api_when_health_fails(env):
+    """POST /reload cambia el modelo pero /health falla: alias Y API vuelven a v1."""
+    from bike.train import train
+
+    train()  # v1
+    ch = train(bootstrap_champion=False)  # v2
+    calls = []
+
+    class SwapsButHealthFails:
+        def post(self, path, params=None, headers=None):
+            calls.append(params["expected_version"])
+            return type("R", (), {"raise_for_status": lambda self: None})()
+
+        def get(self, path):
+            raise ConnectionError("/health no responde")
+
+    with pytest.raises(RuntimeError):
+        evaluate_and_promote(
+            8, {"version": str(ch["version"]), "mae": 0.0}, 10.0, "1", "error", env,
+            SwapsButHealthFails(),
+        )  # fmt: skip
+    assert str(registry.get_champion().version) == "1"
+    assert calls[-1] == "1"  # el rollback también pidió a la API volver a v1
+
+
+def test_simulate_refuses_when_api_and_registry_disagree(env):
+    from bike.simulate import simulate_week
+    from bike.train import train
+
+    train()  # v1 -> champion; la API arranca sirviendo v1
+    with _api_client() as api:
+        r2 = train(bootstrap_champion=False)
+        registry.set_champion(r2["version"], "test")  # alias movido SIN /reload
+        with pytest.raises(RuntimeError, match="sirve v1 pero @champion es v2"):
+            simulate_week(9, client=api, engine=env)
+        api.post("/reload")
+        assert simulate_week(9, client=api, engine=env)["model_version"] == "2"
+
+
+def test_challenger_found_by_run_tag(env):
+    from bike.train import train
+
+    train()  # v1
+    train(bootstrap_champion=False, run_tags={"challenger_for_week": "8"})  # v2 sin tag de versión
+    ch = train_challenger(8)
+    assert ch["reused"] is True and ch["version"] == "2"

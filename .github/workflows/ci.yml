@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Lint + tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements/ml.lock
+            requirements/dev.txt
+      # Mismo lock que las imágenes que entrenan (Airflow) y sirven (API)
+      - run: pip install -r requirements/ml.lock -r requirements/dev.txt
+      - run: ruff check src tests api airflow/dags
+      - run: ruff format --check src tests api airflow/dags
+      # sqlite + datos sintéticos: sin servicios externos. El test del DAG se salta aquí
+      # y corre en el job `docker`, dentro de la imagen real de Airflow.
+      - run: pytest -q
+
+  docker:
+    name: Imágenes + DAG en Airflow 3.3.1
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: docker compose válido
+        run: cp .env.example .env && docker compose config -q
+      - uses: docker/setup-buildx-action@v3
+      - name: Build API
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: api/Dockerfile
+          push: false
+          tags: mlops-bike/api:ci
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
+      - name: Build Airflow
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: airflow/Dockerfile
+          push: false
+          load: true
+          tags: mlops-bike/airflow:ci
+          cache-from: type=gha,scope=airflow
+          cache-to: type=gha,mode=max,scope=airflow
+      - name: El DAG carga en la imagen real de Airflow
+        # REQUIRE_AIRFLOW=1: si airflow.sdk no importa, el test FALLA (no se salta)
+        run: |
+          docker run --rm -e REQUIRE_AIRFLOW=1 -v "$PWD:/work:ro" -w /work \
+            --entrypoint bash mlops-bike/airflow:ci -c \
+            "pip install -q pytest==9.2.0 && \
+             python -m pytest -q -p no:cacheprovider tests/test_pipeline.py::test_dag_structure"

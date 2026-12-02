@@ -52,7 +52,25 @@ def decide(week: int, wape: float, engine=None) -> dict:
 
 # --- Challenger ---------------------------------------------------------------------------
 def find_challenger(week: int, client: MlflowClient | None = None):
+    """Challenger ya entrenado para la semana W (para reintentos idempotentes).
+
+    Se busca por el tag del RUN (se pone al crearlo) y, como respaldo, por el de la versión:
+    así una tarea que murió entre el registro y el tag de versión no deja una versión
+    huérfana que el retry duplique.
+    """
     client = client or MlflowClient()
+    exp = client.get_experiment_by_name(config.EXPERIMENT_NAME)
+    if exp is not None:
+        runs = client.search_runs(
+            [exp.experiment_id],
+            f"tags.challenger_for_week = '{week}' and attributes.status = 'FINISHED'",
+        )
+        for run in runs:
+            found = client.search_model_versions(
+                f"name = '{config.MODEL_NAME}' and run_id = '{run.info.run_id}'"
+            )
+            if found:
+                return max(found, key=lambda v: int(v.version))
     found = client.search_model_versions(
         f"name = '{config.MODEL_NAME}' and tags.challenger_for_week = '{week}'"
     )
@@ -73,6 +91,7 @@ def train_challenger(week: int) -> dict:
         bootstrap_champion=False,
         run_name=f"challenger_w{week:03d}",
         version_tags={"challenger_for_week": str(week)},
+        run_tags={"challenger_for_week": str(week)},
     )
     return {"week": week, "version": str(r["version"]), "mae": r["holdout_mae"], "reused": False}
 
@@ -134,7 +153,15 @@ def evaluate_and_promote(
         try:
             reload_api(challenger["version"], api_client)
         except Exception:
+            # Rollback simétrico: alias Y API vuelven a la versión anterior. Si el POST /reload
+            # sí cambió el modelo pero /health falló, sin esto quedarían desalineados.
             registry.set_champion(champion_version, f"rollback: /reload falló en semana {week}")
+            try:
+                reload_api(champion_version, api_client, attempts=1)
+            except Exception as e:  # noqa: BLE001 - best effort; simulate() lo detecta después
+                log.error(
+                    "No se pudo recargar v%s en la API tras el rollback: %s", champion_version, e
+                )
             log.error("Rollback de @champion a v%s", champion_version)
             raise
     row = {

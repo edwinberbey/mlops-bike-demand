@@ -34,6 +34,7 @@ def train(
     bootstrap_champion: bool = True,
     run_name: str | None = None,
     version_tags: dict[str, str] | None = None,
+    run_tags: dict[str, str] | None = None,
 ) -> dict:
     """Devuelve run_id, versión registrada y métricas del holdout."""
     if holdout_week < train_start_week + train_weeks:
@@ -53,7 +54,7 @@ def train(
 
     mlflow.set_experiment(config.EXPERIMENT_NAME)
     run_name = run_name or f"rf_w{train_start_week}-{train_start_week + train_weeks - 1}"
-    with mlflow.start_run(run_name=run_name) as run:
+    with mlflow.start_run(run_name=run_name, tags=run_tags) as run:
         model = RandomForestRegressor(**config.RF_PARAMS).fit(X_train, y_train)
         train_m = regression_metrics(y_train, model.predict(X_train))
         hold_pred = model.predict(X_hold)
