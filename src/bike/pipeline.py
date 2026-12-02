@@ -39,7 +39,13 @@ def logical_date_for(week: int) -> datetime:
 
 # --- Decision ---------------------------------------------------------------------------
 def decide(week: int, wape: float, engine=None) -> dict:
-    """Retrain if RETRAIN_EVERY_N_WEEKS passed since the last attempt, or if WAPE > threshold."""
+    """Retrain if RETRAIN_EVERY_N_WEEKS passed since the last attempt, or if WAPE > threshold.
+
+    The schedule counts from the last retrain ATTEMPT, promoted or not: a rejected challenger
+    also restarts the clock. That way a champion that keeps winning isn't challenged every
+    week once the interval runs out. It is the rule bike.offline selected the policy with,
+    so changing it here would break the audit (bike.audit compares both week by week).
+    """
     engine = engine or store.get_engine()
     last = store.last_retrain_week(engine, week)
     last = config.FIRST_PRODUCTION_WEEK - 1 if last is None else last
@@ -97,28 +103,48 @@ def train_challenger(week: int) -> dict:
 
 
 # --- API ----------------------------------------------------------------------------------
-def _api(client: httpx.Client | None) -> httpx.Client:
-    return client or httpx.Client(base_url=config.API_URL, timeout=120)
+class ReloadUnauthorizedError(PermissionError):
+    """The API rejected X-Reload-Token (401). Not retried: a wrong token doesn't fix itself."""
 
 
 def reload_api(expected_version: str, client: httpx.Client | None = None, attempts: int = 3):
-    """POST /reload with expected_version and a check on /health. Retries with backoff."""
-    c = _api(client)
-    headers = {"X-Reload-Token": os.environ.get("RELOAD_TOKEN", "")}
-    last_err = None
-    for i in range(attempts):
-        try:
-            r = c.post("/reload", params={"expected_version": expected_version}, headers=headers)
-            r.raise_for_status()
-            served = c.get("/health").json()["model_version"]
-            if served != str(expected_version):
-                raise RuntimeError(f"/health serves v{served}, expected v{expected_version}")
-            return
-        except Exception as e:  # noqa: BLE001 - any failure is retried
-            last_err = e
-            log.warning("reload attempt %d/%d failed: %s", i + 1, attempts, e)
-            time.sleep(2**i)
-    raise RuntimeError(f"/reload failed after {attempts} attempts: {last_err}")
+    """POST /reload with expected_version and a check on /health. Retries with backoff.
+
+    The token is optional, like in the API: X-Reload-Token is sent only if RELOAD_TOKEN is
+    set. A 401 fails at once with a clear message instead of being retried.
+    """
+    token = os.environ.get("RELOAD_TOKEN")
+    headers = {"X-Reload-Token": token} if token else {}
+    owned = client is None  # a client created here is closed here
+    c = client or httpx.Client(base_url=config.API_URL, timeout=120)
+    try:
+        last_err = None
+        for i in range(attempts):
+            if i:
+                time.sleep(2 ** (i - 1))  # 1s, 2s... only BETWEEN attempts
+            try:
+                r = c.post(
+                    "/reload", params={"expected_version": expected_version}, headers=headers
+                )
+                if r.status_code == 401:
+                    raise ReloadUnauthorizedError(
+                        "/reload returned 401: RELOAD_TOKEN "
+                        + ("does not match the API's" if token else "is not set")
+                    )
+                r.raise_for_status()
+                served = c.get("/health").json()["model_version"]
+                if served != str(expected_version):
+                    raise RuntimeError(f"/health serves v{served}, expected v{expected_version}")
+                return
+            except ReloadUnauthorizedError:
+                raise
+            except Exception as e:  # noqa: BLE001 - any other failure is retried
+                last_err = e
+                log.warning("reload attempt %d/%d failed: %s", i + 1, attempts, e)
+        raise RuntimeError(f"/reload failed after {attempts} attempts: {last_err}")
+    finally:
+        if owned:
+            c.close()
 
 
 # --- Gate + promotion -------------------------------------------------------------------

@@ -58,7 +58,7 @@ arrives at the API.
 
 1. `simulate`: sends W's hours to the API and stores prediction + actual value.
 2. `monitor`: computes W's MAE and WAPE, plus weather drift against the training window of the model that served that week. Everything is logged to MLflow.
-3. `decide`: retrains if **5 weeks** have passed since the last retrain or if **WAPE > 35%**.
+3. `decide`: retrains if **5 weeks** have passed since the last retrain attempt (promoted or not, so a rejected challenger also restarts the clock) or if **WAPE > 35%**.
 4. `train_challenger`: trains on [W−3, W−1] and evaluates on W (no model has seen W).
 5. `evaluate_and_promote`: if the challenger beats the champion's MAE on W by **≥ 5%**, it moves `@champion`, calls `/reload` and checks `/health` to confirm the API serves the new version.
 
