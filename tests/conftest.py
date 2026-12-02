@@ -1,4 +1,4 @@
-"""Datos sintéticos con las mismas columnas que hour.csv (para tests sin red)."""
+"""Synthetic data with the same columns as hour.csv (for tests without network access)."""
 
 import numpy as np
 import pandas as pd
@@ -38,7 +38,7 @@ def make_hourly(days: int = 70, seed: int = 0) -> pd.DataFrame:
 
 @pytest.fixture
 def raw_dir(tmp_path, monkeypatch):
-    """data/raw temporal con un hour.csv sintético."""
+    """Temporary data/raw with a synthetic hour.csv."""
     from bike import config
 
     d = tmp_path / "raw"

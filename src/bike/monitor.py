@@ -1,8 +1,8 @@
-"""Monitoreo semanal: MAE y WAPE reales de la semana + data drift de clima (Evidently, solo
-diagnóstico) contra la ventana
-con la que se entrenó el modelo que sirvió esa semana. Todo se registra en MLflow.
+"""Weekly monitoring: the week's actual MAE and WAPE + weather data drift (Evidently,
+diagnostic only) against the training window of the model that served that week.
+Everything is logged to MLflow.
 
-Uso dentro del contenedor:
+Usage inside the container:
     docker compose exec airflow-scheduler python -m bike.monitor --from-week 4 --to-week 8
 """
 
@@ -29,7 +29,7 @@ DRIFT_COLUMNS = DRIFT_NUMERICAL + DRIFT_CATEGORICAL
 
 
 def drift_summary(reference: pd.DataFrame, current: pd.DataFrame):
-    """Corre DataDriftPreset solo sobre las columnas de DRIFT_* y devuelve (resumen, snapshot)."""
+    """Runs DataDriftPreset on the DRIFT_* columns only and returns (summary, snapshot)."""
     dd = DataDefinition(numerical_columns=DRIFT_NUMERICAL, categorical_columns=DRIFT_CATEGORICAL)
     snapshot = Report([DataDriftPreset(columns=DRIFT_COLUMNS)]).run(
         current_data=Dataset.from_pandas(current[DRIFT_COLUMNS], data_definition=dd),
@@ -50,7 +50,7 @@ def drift_summary(reference: pd.DataFrame, current: pd.DataFrame):
 
 
 def reference_window(model_version: str) -> tuple[int, int]:
-    """(semana inicial, n semanas) con que se entrenó esa versión, leído de su run en MLflow."""
+    """(start week, n weeks) that version was trained on, read from its MLflow run."""
     client = MlflowClient()
     run = client.get_run(client.get_model_version(config.MODEL_NAME, model_version).run_id)
     return int(run.data.tags["train_start_week"]), int(run.data.params["train_weeks"])
@@ -60,11 +60,11 @@ def monitor_week(week: int, df: pd.DataFrame | None = None, engine=None) -> dict
     engine = engine or store.get_engine()
     preds = store.load_week(engine, week)
     if preds.empty:
-        raise ValueError(f"No hay predicciones guardadas para la semana {week}")
+        raise ValueError(f"No stored predictions for week {week}")
     if df is None:
         df, _ = load_hourly()
 
-    version = preds["model_version"].mode().iat[0]  # versión que sirvió la semana
+    version = preds["model_version"].mode().iat[0]  # version that served the week
     ref_start, ref_weeks = reference_window(version)
     reference = slice_weeks(df, ref_start, ref_weeks)
     current = slice_weeks(df, week, 1)
@@ -90,7 +90,7 @@ def monitor_week(week: int, df: pd.DataFrame | None = None, engine=None) -> dict
         "n_drifted": drift["n_drifted"],
         "drifted_columns": drift["drifted_columns"],
         "wape_alert": wape_alert,
-        "retrain_recommended": wape_alert,  # decide el error; el drift es solo diagnóstico
+        "retrain_recommended": wape_alert,  # error decides; drift is diagnostic only
         "report": str(html),
     }
 
@@ -100,9 +100,9 @@ def monitor_week(week: int, df: pd.DataFrame | None = None, engine=None) -> dict
         filter_string=f"tags.week = '{week}' and attributes.status = 'FINISHED'",
         max_results=1,
     )
-    if len(existing):  # reintento o rerun: no duplicar el run de la semana
+    if len(existing):  # retry or rerun: don't duplicate the week's run
         result["mlflow_run_id"] = existing["run_id"].iat[0]
-        log.info("Semana %d ya monitoreada en MLflow (run %s)", week, result["mlflow_run_id"])
+        log.info("Week %d already monitored in MLflow (run %s)", week, result["mlflow_run_id"])
         return result
     with mlflow.start_run(run_name=f"week_{week:03d}") as run:
         result["mlflow_run_id"] = run.info.run_id
@@ -123,7 +123,7 @@ def monitor_week(week: int, df: pd.DataFrame | None = None, engine=None) -> dict
             }
         )
         mlflow.log_artifact(str(html), artifact_path="evidently")
-    log.info("Monitoreo: %s", {k: v for k, v in result.items() if k != "report"})
+    log.info("Monitoring: %s", {k: v for k, v in result.items() if k != "report"})
     return result
 
 
@@ -139,7 +139,7 @@ def main() -> None:
         r = monitor_week(w, df=df, engine=engine)
         cols = ",".join(r["drifted_columns"]) or "-"
         print(
-            f"semana {w:3d} ({r['week_start']})  v{r['model_version']}  MAE={r['mae']:6.2f}  "
+            f"week {w:3d} ({r['week_start']})  v{r['model_version']}  MAE={r['mae']:6.2f}  "
             f"WAPE={r['wape']:.0%}  drift={r['drift_share']:.0%} [{cols}]  "
             f"retrain={r['retrain_recommended']}"
         )

@@ -5,10 +5,10 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 
-# Secretos y entorno
+# Secrets and environment
 .env
 
-# Datos y salidas (se regeneran)
+# Data and outputs (regenerated)
 data/raw/*
 data/processed/*
 !data/**/.gitkeep
@@ -22,7 +22,7 @@ airflow/logs/
 airflow/config/
 airflow/plugins/
 
-# IDE / SO
+# IDE / OS
 .idea/
 .vscode/
 Thumbs.db

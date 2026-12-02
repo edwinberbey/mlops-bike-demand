@@ -1,7 +1,7 @@
 [project]
 name = "bike"
 version = "0.1.0"
-description = "MLOps local: demanda horaria de bicicletas (UCI Bike Sharing)"
+description = "Local MLOps: hourly bike demand (UCI Bike Sharing)"
 requires-python = ">=3.12"
 
 [tool.setuptools.packages.find]

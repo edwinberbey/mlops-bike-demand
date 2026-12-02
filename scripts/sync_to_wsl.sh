@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Copia a WSL lo que Claude escribe en E:\2026\11.MLOps\mlops-bike-demand.
+# Copies to WSL what Claude writes in E:\2026\11.MLOps\mlops-bike-demand.
 #
-#   bash /mnt/e/2026/11.MLOps/mlops-bike-demand/scripts/sync_to_wsl.sh          # SOLO muestra qué cambiaría
-#   bash /mnt/e/2026/11.MLOps/mlops-bike-demand/scripts/sync_to_wsl.sh --apply  # copia de verdad
+#   bash /mnt/e/2026/11.MLOps/mlops-bike-demand/scripts/sync_to_wsl.sh          # ONLY shows what would change
+#   bash /mnt/e/2026/11.MLOps/mlops-bike-demand/scripts/sync_to_wsl.sh --apply  # actually copies
 #
-# --update: no pisa archivos más nuevos en WSL. Después de --apply revisa con `git status` / `git diff`.
-# No borra nada en WSL: si Claude renombra un archivo, te avisará para que hagas `git rm` del viejo.
+# --update: doesn't overwrite newer files in WSL. After --apply, review with `git status` / `git diff`.
+# Deletes nothing in WSL: if Claude renames a file, it will tell you to `git rm` the old one.
 set -euo pipefail
 SRC="/mnt/e/2026/11.MLOps/mlops-bike-demand/"
 DST="$HOME/projects/mlops-bike-demand/"
@@ -18,7 +18,7 @@ rsync -rlt --update --itemize-changes --no-perms --chmod=D755,F644 $MODE \
   --exclude 'scripts/.keep' \
   "$SRC" "$DST"
 if [[ -n "$MODE" ]]; then
-  echo ">> DRY-RUN: no se copió nada. Si la lista se ve bien, repite con --apply"
+  echo ">> DRY-RUN: nothing was copied. If the list looks right, run again with --apply"
 else
-  echo ">> Sincronizado en $DST — revisa con: cd $DST && git status && git diff"
+  echo ">> Synced to $DST — review with: cd $DST && git status && git diff"
 fi

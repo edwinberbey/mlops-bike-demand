@@ -1,4 +1,4 @@
-# Todo en LF: los contenedores Linux fallan con CRLF ("no such file or directory")
+# Everything in LF: Linux containers fail with CRLF ("no such file or directory")
 * text=auto eol=lf
 *.sh text eol=lf
 *.py text eol=lf

@@ -1,3 +1,3 @@
-# Herramientas de desarrollo y CI (no van en las imágenes de producción)
+# Development and CI tools (not part of the production images)
 pytest==9.2.0
 ruff==0.17.6

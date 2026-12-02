@@ -1,6 +1,6 @@
-"""Producción simulada: manda cada semana a la API y guarda predicción + valor real.
+"""Simulated production: sends each week to the API and stores prediction + actual value.
 
-Uso dentro del contenedor:
+Usage inside the container:
     docker compose exec airflow-scheduler python -m bike.simulate --from-week 4 --to-week 8
 """
 
@@ -23,13 +23,13 @@ log = logging.getLogger(__name__)
 
 
 def check_serving_matches_registry(client: httpx.Client) -> str:
-    """Invariante: la API sirve exactamente el @champion del registry. Si no, falla antes de
-    predecir (un split-brain no debe pasar en silencio a las métricas de la semana)."""
+    """Invariant: the API serves exactly the registry's @champion. Otherwise, fail before
+    predicting (a split-brain must not silently leak into the week's metrics)."""
     served = client.get("/health").json().get("model_version")
     mv = registry.get_champion()
     expected = None if mv is None else str(mv.version)
     if served != expected:
-        raise RuntimeError(f"La API sirve v{served} pero @champion es v{expected}: haz /reload")
+        raise RuntimeError(f"The API serves v{served} but @champion is v{expected}: call /reload")
     return served
 
 
@@ -40,27 +40,27 @@ def simulate_week(
     engine=None,
     force: bool = False,
 ) -> dict:
-    """Predice la semana `week` vía API, guarda en la base y devuelve el MAE de la semana.
+    """Predicts week `week` through the API, stores it in the database and returns its MAE.
 
-    Si la semana ya tiene predicciones NO vuelve a llamar a la API (salvo force=True): tras
-    una promoción, re-predecir W usaría un champion elegido mirando W (leakage).
+    If the week already has predictions it does NOT call the API again (unless force=True):
+    after a promotion, re-predicting W would use a champion selected by looking at W (leakage).
     """
     engine = engine or store.get_engine()
     existing = store.load_week(engine, week)
     if not existing.empty and not force:
         m = regression_metrics(existing["y_true"], existing["y_pred"])
         version = existing["model_version"].mode().iat[0]
-        log.info("Semana %d ya servida por v%s: no se re-predice", week, version)
+        log.info("Week %d already served by v%s: not re-predicting", week, version)
         return {"week": week, "n": len(existing), "model_version": version, "skipped": True, **m}
     if df is None:
         df, _ = load_hourly()
     wk = slice_weeks(df, week, 1)
     if wk.empty:
-        raise ValueError(f"La semana {week} no tiene datos")
+        raise ValueError(f"Week {week} has no data")
     client = client or httpx.Client(base_url=config.API_URL, timeout=60)
     check_serving_matches_registry(client)
 
-    # to_json convierte numpy -> tipos JSON nativos (int sigue siendo int)
+    # to_json converts numpy -> native JSON types (int stays int)
     instances = json.loads(
         wk[["timestamp", *MODEL_FEATURES]].to_json(orient="records", date_format="iso")
     )
@@ -95,7 +95,7 @@ def simulate_week(
         "skipped": False,
         **m,
     }
-    log.info("Semana simulada: %s", result)
+    log.info("Simulated week: %s", result)
     return result
 
 
@@ -104,15 +104,15 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--from-week", type=int, default=config.FIRST_PRODUCTION_WEEK)
     p.add_argument("--to-week", type=int, required=True)
-    p.add_argument("--force", action="store_true", help="re-predecir semanas ya servidas")
+    p.add_argument("--force", action="store_true", help="re-predict weeks already served")
     a = p.parse_args()
     df, _ = load_hourly()
     engine = store.get_engine()
     with httpx.Client(base_url=config.API_URL, timeout=60) as client:
         for w in range(a.from_week, a.to_week + 1):
             r = simulate_week(w, df=df, client=client, engine=engine, force=a.force)
-            note = "  (ya servida, sin cambios)" if r["skipped"] else ""
-            print(f"semana {w:3d}  v{r['model_version']}  n={r['n']}  MAE={r['mae']:.2f}{note}")
+            note = "  (already served, unchanged)" if r["skipped"] else ""
+            print(f"week {w:3d}  v{r['model_version']}  n={r['n']}  MAE={r['mae']:.2f}{note}")
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""API contra un MLflow local (sqlite) con un modelo entrenado sobre datos sintéticos."""
+"""API against a local MLflow (sqlite) with a model trained on synthetic data."""
 
 import importlib
 import sys
@@ -21,7 +21,7 @@ SAMPLE = {
 
 @pytest.fixture(autouse=True)
 def no_reload_token(monkeypatch):
-    """Aísla los tests del entorno: en el contenedor RELOAD_TOKEN viene del compose."""
+    """Isolates tests from the environment: inside the container RELOAD_TOKEN comes from compose."""
     monkeypatch.delenv("RELOAD_TOKEN", raising=False)
 
 
@@ -86,9 +86,9 @@ def test_reload_picks_up_new_champion_without_restart(raw_dir, local_mlflow):
     train()  # v1 -> champion
     with TestClient(_api().app) as c:
         assert c.get("/health").json()["model_version"] == "1"
-        r2 = train(bootstrap_champion=False)  # v2 sin alias
+        r2 = train(bootstrap_champion=False)  # v2 without alias
         registry.set_champion(r2["version"], "test")
-        assert c.get("/health").json()["model_version"] == "1"  # aún no recarga
+        assert c.get("/health").json()["model_version"] == "1"  # not reloaded yet
         r = c.post("/reload").json()
         assert r == {"previous_version": "1", "current_version": "2", "changed": True}
         assert c.post("/predict", json={"instances": [SAMPLE]}).json()["model_version"] == "2"
@@ -136,7 +136,7 @@ def test_failed_reload_keeps_serving_previous_model(raw_dir, local_mlflow):
         assert c.get("/health").json()["model_version"] == "1"
 
         def boom(expected_version=None):
-            raise RuntimeError("MLflow caído")
+            raise RuntimeError("MLflow down")
 
         api._load_champion = boom
         assert c.post("/reload").status_code == 503
