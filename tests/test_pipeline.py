@@ -6,15 +6,18 @@ import sys
 from datetime import UTC, date, datetime
 from pathlib import Path
 
+import httpx
 import mlflow
 import pytest
 from fastapi.testclient import TestClient
 
 from bike import config, registry, store
 from bike.pipeline import (
+    ReloadUnauthorizedError,
     decide,
     evaluate_and_promote,
     logical_date_for,
+    reload_api,
     train_challenger,
     week_for,
 )
@@ -157,7 +160,7 @@ def test_rollback_also_reloads_api_when_health_fails(env):
     class SwapsButHealthFails:
         def post(self, path, params=None, headers=None):
             calls.append(params["expected_version"])
-            return type("R", (), {"raise_for_status": lambda self: None})()
+            return type("R", (), {"status_code": 200, "raise_for_status": lambda self: None})()
 
         def get(self, path):
             raise ConnectionError("/health not responding")
@@ -192,3 +195,65 @@ def test_challenger_found_by_run_tag(env):
     train(bootstrap_champion=False, run_tags={"challenger_for_week": "8"})  # v2, no version tag
     ch = train_challenger(8)
     assert ch["reused"] is True and ch["version"] == "2"
+
+
+# --- reload_api (no MLflow: the API is an httpx.MockTransport) ------------------------------
+def _fake_api(served="2", reload_status=200, seen=None):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if seen is not None:
+            seen.append(request)
+        if request.url.path == "/reload":
+            return httpx.Response(reload_status, json={})
+        return httpx.Response(200, json={"model_version": served})
+
+    return httpx.MockTransport(handler)
+
+
+def test_reload_sleeps_only_between_attempts(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr("bike.pipeline.time.sleep", sleeps.append)
+    client = httpx.Client(base_url="http://api", transport=_fake_api(served="1"))
+    with pytest.raises(RuntimeError, match="after 3 attempts"):
+        reload_api("2", client, attempts=3)  # /health keeps serving v1
+    assert sleeps == [1, 2]  # no wait after the last attempt
+
+
+def test_reload_401_fails_fast(monkeypatch):
+    monkeypatch.setattr("bike.pipeline.time.sleep", lambda s: pytest.fail("401 was retried"))
+    seen = []
+    client = httpx.Client(base_url="http://api", transport=_fake_api(reload_status=401, seen=seen))
+    monkeypatch.delenv("RELOAD_TOKEN", raising=False)
+    with pytest.raises(ReloadUnauthorizedError, match="not set"):
+        reload_api("2", client)
+    monkeypatch.setenv("RELOAD_TOKEN", "wrong")
+    with pytest.raises(ReloadUnauthorizedError, match="does not match"):
+        reload_api("2", client)
+    assert len(seen) == 2  # one POST per call, no retries
+
+
+def test_reload_sends_token_only_when_set(monkeypatch):
+    seen = []
+    client = httpx.Client(base_url="http://api", transport=_fake_api(seen=seen))
+    monkeypatch.delenv("RELOAD_TOKEN", raising=False)
+    reload_api("2", client)
+    assert "x-reload-token" not in seen[0].headers
+    monkeypatch.setenv("RELOAD_TOKEN", "s3cret")
+    reload_api("2", client)
+    assert seen[2].headers["x-reload-token"] == "s3cret"  # seen[1] is the first /health
+
+
+def test_reload_closes_only_the_client_it_creates(monkeypatch):
+    created = []
+    real_client = httpx.Client  # the patch below replaces httpx.Client itself
+
+    def factory(**kwargs):
+        c = real_client(transport=_fake_api(), **kwargs)
+        created.append(c)
+        return c
+
+    monkeypatch.setattr("bike.pipeline.httpx.Client", factory)
+    reload_api("2")
+    assert created[0].is_closed
+    mine = real_client(base_url="http://api", transport=_fake_api())
+    reload_api("2", mine)
+    assert not mine.is_closed  # a client passed in belongs to the caller
