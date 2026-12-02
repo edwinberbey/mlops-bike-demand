@@ -17,7 +17,7 @@ champion/challenger. Todo corre en Docker Compose (MLflow, Airflow 3, Postgres, 
 ## Arquitectura
 
 ```mermaid
-flowchart LR
+flowchart TB
     subgraph Airflow["Airflow 3.3.1 — DAG semanal"]
         S[simulate] --> M[monitor] --> D[decide] --> B{branch}
         B -- retrain --> T[train_challenger] --> P[evaluate_and_promote]
@@ -114,11 +114,13 @@ cp .env.example .env
 # Generar secretos: POSTGRES_PASSWORD, AIRFLOW_JWT_SECRET, RELOAD_TOKEN
 sed -i "s/^AIRFLOW_UID=.*/AIRFLOW_UID=$(id -u)/" .env
 
-docker compose up -d --build                      # MLflow :5000, Airflow :8080, API :8000
+# MLflow :5000, Airflow :8080, API :8000
+docker compose up -d --build
 
 # Modelo inicial (v1 -> @champion) y la API lo carga
 docker compose exec airflow-scheduler python -m bike.train
-curl -X POST localhost:8000/reload -H "X-Reload-Token: $(grep ^RELOAD_TOKEN= .env | cut -d= -f2-)"
+curl -X POST localhost:8000/reload \
+  -H "X-Reload-Token: $(grep ^RELOAD_TOKEN= .env | cut -d= -f2-)"
 
 # Producción simulada: el DAG procesa las semanas 4..BIKE_LAST_WEEK
 # (.env.example trae 12 para una prueba rápida; 103 = dic 2012, ~1 h)
@@ -131,8 +133,10 @@ docker compose exec airflow-scheduler python -m bike.audit
 Otros comandos útiles:
 
 ```bash
-docker compose exec airflow-scheduler python -m bike.offline --grid   # comparar políticas
-docker compose exec airflow-scheduler bash -c "cd /opt/airflow && python -m pytest -q"
+# Comparar políticas
+docker compose exec airflow-scheduler python -m bike.offline --grid
+docker compose exec airflow-scheduler \
+  bash -c "cd /opt/airflow && python -m pytest -q"
 ```
 
 ## Estructura
