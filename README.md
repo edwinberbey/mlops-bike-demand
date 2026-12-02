@@ -1,168 +1,170 @@
 # mlops-bike-demand
 
+**English** · [Español](README.es.md)
+
 [![CI](https://github.com/edwinberbey/mlops-bike-demand/actions/workflows/ci.yml/badge.svg)](https://github.com/edwinberbey/mlops-bike-demand/actions/workflows/ci.yml)
 
-Pipeline MLOps local de punta a punta: un modelo de demanda horaria de bicicletas se sirve
-con FastAPI, se monitorea semana a semana y Airflow lo reentrena con un gate
-champion/challenger. Todo corre en Docker Compose (MLflow, Airflow 3, Postgres, API).
+End-to-end local MLOps pipeline: an hourly bike-demand model is served with FastAPI,
+monitored week by week, and retrained by Airflow behind a champion/challenger gate.
+Everything runs in Docker Compose (MLflow, Airflow 3, Postgres, API).
 
 | | |
 |---|---|
-| **−68% de error fuera de muestra** | MAE 2012: **56.2** bicis/hora con la política de retrain vs **174.6** del modelo sin reentrenar. La política se eligió con 2011 y se reporta con 2012. |
-| **DAG = simulación offline** | `python -m bike.audit`: **100 de 100** semanas con decisiones idénticas (MAE, disparo y promoción) entre el DAG de Airflow y la simulación offline que eligió la política. |
-| **El gate importa** | 13 retrains en 2012, 12 promovidos y 1 rechazado. Con un disparador ingenuo, **40 de 96 challengers eran peores** que el modelo en producción y el gate los bloqueó. |
+| **−68% out-of-sample error** | 2012 MAE: **56.2** bikes/hour with the retraining policy vs **174.6** for the never-retrained model. The policy was selected on 2011 and is reported on 2012. |
+| **DAG = offline simulation** | `python -m bike.audit`: **100 of 100** weeks with identical decisions (MAE, trigger and promotion) between the Airflow DAG and the offline simulation that selected the policy. |
+| **The gate matters** | 13 retrains in 2012, 12 promoted and 1 rejected. With a naive trigger, **40 of 96 challengers were worse** than the production model, and the gate blocked them. |
 
-![MAE semanal](docs/img/offline_mae.png)
+![Weekly MAE](docs/img/offline_mae.png)
 
-## Arquitectura
+## Architecture
 
 ```mermaid
 flowchart TB
-    subgraph Airflow["Airflow 3.3.1 — DAG semanal"]
+    subgraph Airflow["Airflow 3.3.1 — weekly DAG"]
         S[simulate] --> M[monitor] --> D[decide] --> B{branch}
         B -- retrain --> T[train_challenger] --> P[evaluate_and_promote]
         B -- no --> K[skip_retrain]
     end
-    S -- "POST /predict" --> API[FastAPI<br/>sirve @champion]
-    S -- "predicción + real" --> PG[(Postgres<br/>predictions, retrain_log)]
+    S -- "POST /predict" --> API[FastAPI<br/>serves @champion]
+    S -- "prediction + actual" --> PG[(Postgres<br/>predictions, retrain_log)]
     M -- "MAE, WAPE, drift" --> ML[(MLflow<br/>tracking + registry)]
-    M -.-> EV[Evidently<br/>reporte HTML]
-    T -- "registra versión" --> ML
-    P -- "mueve @champion" --> ML
+    M -.-> EV[Evidently<br/>HTML report]
+    T -- "registers version" --> ML
+    P -- "moves @champion" --> ML
     P -- "POST /reload" --> API
-    API -- "carga models:/bike-demand/N" --> ML
+    API -- "loads models:/bike-demand/N" --> ML
 ```
 
-| Servicio | Versión | Rol |
+| Service | Version | Role |
 |---|---|---|
-| MLflow | 3.18.0 | Tracking, Model Registry con alias `@champion`, artifacts servidos por el server |
-| Airflow | 3.3.1 (LocalExecutor) | DAG semanal con `catchup`, branch y TaskGroup de retrain |
-| FastAPI | 0.136.3 | `/predict`, `/health`, `/model-info`, `/reload` (con token) |
-| Evidently | 0.7.23 | Data drift de clima, como diagnóstico |
-| Postgres | 16 | Backend de MLflow y Airflow, log de predicciones y decisiones |
-| scikit-learn | 1.9.0 | RandomForest; modelos guardados con **skops** (no pickle) |
+| MLflow | 3.18.0 | Tracking, Model Registry with the `@champion` alias, artifacts served by the server |
+| Airflow | 3.3.1 (LocalExecutor) | Weekly DAG with `catchup`, branching and a retrain TaskGroup |
+| FastAPI | 0.136.3 | `/predict`, `/health`, `/model-info`, `/reload` (token-protected) |
+| Evidently | 0.7.23 | Weather data drift, as a diagnostic |
+| Postgres | 16 | Backend for MLflow and Airflow, prediction and decision log |
+| scikit-learn | 1.9.0 | RandomForest; models saved with **skops** (not pickle) |
 
-Todas las imágenes (la que entrena, la que sirve y el CI) instalan el mismo
-`requirements/ml.lock` (135 paquetes), resuelto contra las constraints oficiales de Airflow.
+All images (training, serving and CI) install the same `requirements/ml.lock`
+(135 packages), resolved against Airflow's official constraints.
 
-## Cómo funciona
+## How it works
 
-**Datos.** [UCI Bike Sharing](https://archive.ics.uci.edu/dataset/275/bike+sharing+datase)
-horario (Washington D.C., 2011-2012, 17,379 filas). Producción se simula semana a semana:
-el modelo v1 se entrena con las 3 primeras semanas de enero de 2011 y desde ahí cada semana
-nueva llega a la API.
+**Data.** [UCI Bike Sharing](https://archive.ics.uci.edu/dataset/275/bike+sharing+dataset),
+hourly (Washington D.C., 2011–2012, 17,379 rows). Production is simulated week by week:
+model v1 is trained on the first 3 weeks of January 2011, and from then on each new week
+arrives at the API.
 
-**Cada sábado el DAG procesa la semana que acaba de terminar (W):**
+**Every Saturday, the DAG processes the week that just ended (W):**
 
-1. `simulate`: manda las horas de W a la API y guarda predicción + valor real.
-2. `monitor`: calcula MAE y WAPE de W, más el drift de clima contra la ventana con la que se entrenó el modelo que sirvió esa semana. Todo queda en MLflow.
-3. `decide`: retrain si pasaron **5 semanas** desde el último o si el **WAPE > 35%**.
-4. `train_challenger`: entrena con [W−3, W−1] y lo evalúa en W (ningún modelo vio W).
-5. `evaluate_and_promote`: si el challenger mejora el MAE del champion en W por **≥ 5%**, mueve `@champion`, llama a `/reload` y verifica en `/health` que la API sirve la versión nueva.
+1. `simulate`: sends W's hours to the API and stores prediction + actual value.
+2. `monitor`: computes W's MAE and WAPE, plus weather drift against the training window of the model that served that week. Everything is logged to MLflow.
+3. `decide`: retrains if **5 weeks** have passed since the last retrain or if **WAPE > 35%**.
+4. `train_challenger`: trains on [W−3, W−1] and evaluates on W (no model has seen W).
+5. `evaluate_and_promote`: if the challenger beats the champion's MAE on W by **≥ 5%**, it moves `@champion`, calls `/reload` and checks `/health` to confirm the API serves the new version.
 
-**Garantías operativas.**
+**Operational guarantees.**
 
-- **Idempotencia.** Re-ejecutar una semana no re-predice con un modelo que ya vio esa semana, no duplica runs de MLflow ni registra versiones nuevas del challenger.
-- **Rollback.** Si `/reload` falla, el alias y la API vuelven a la versión anterior y la tarea falla de forma visible.
-- **Invariante de serving.** Antes de predecir, `simulate` verifica que la API sirve exactamente el `@champion` del registry.
-- **Contrato de entrada único.** `features.to_model_input()` lo usan el entrenamiento y la API. Mandar `"hr": 8` (entero) en JSON no rompe la firma `double` del modelo.
-- **Auditoría.** `bike.audit` recalcula la política offline y la compara semana a semana con lo que hizo el DAG.
+- **Idempotency.** Re-running a week doesn't re-predict with a model that already saw that week, duplicate MLflow runs, or register new challenger versions.
+- **Rollback.** If `/reload` fails, the alias and the API revert to the previous version, and the task fails visibly.
+- **Serving invariant.** Before predicting, `simulate` verifies that the API serves exactly the registry's `@champion`.
+- **Single input contract.** Training and the API both use `features.to_model_input()`. Sending `"hr": 8` (an integer) in JSON doesn't break the model's `double` signature.
+- **Audit.** `bike.audit` recomputes the policy offline and compares it week by week with what the DAG did.
 
-## Resultados
+## Results
 
-La política se eligió con **2011** (semanas 4-51) y se reporta con **2012** (semanas 52-103).
-La regla de selección se fijó antes de ver los números.
+The policy was selected on **2011** (weeks 4–51) and is reported on **2012** (weeks 52–103).
+The selection rule was fixed before looking at the numbers.
 
-| Política (gate 5%) | Retrains 2011 | MAE 2011 | Retrains 2012 | MAE 2012 |
+| Policy (5% gate) | Retrains 2011 | MAE 2011 | Retrains 2012 | MAE 2012 |
 |---|---|---|---|---|
-| Modelo estático (v1) | 0 | 91.6 | 0 | 174.6 |
-| Retrain siempre | 48 | 34.5 | 52 | 51.1 |
-| Solo WAPE > 30% | 12 | 39.5 | 9 | 56.9 |
-| Cada 5 semanas | 9 | 37.7 | 11 | 56.2 |
-| **Cada 5 semanas o WAPE > 35%** | **13** | **35.3** | **13** | **56.2** |
+| Static model (v1) | 0 | 91.6 | 0 | 174.6 |
+| Always retrain | 48 | 34.5 | 52 | 51.1 |
+| WAPE > 30% only | 12 | 39.5 | 9 | 56.9 |
+| Every 5 weeks | 9 | 37.7 | 11 | 56.2 |
+| **Every 5 weeks or WAPE > 35%** | **13** | **35.3** | **13** | **56.2** |
 
-**Lectura honesta.** La política híbrida ganó en 2011, pero en 2012 **empata** con un
-calendario simple de cada 5 semanas. Lo que reduce el error es **reentrenar periódicamente
-con un gate champion/challenger**. El disparador por error funciona como red de seguridad,
-sin una mejora medible en este dataset.
+**Honest reading.** The hybrid policy won in 2011, but in 2012 it **ties** a simple
+every-5-weeks schedule. What reduces error is **periodic retraining with a
+champion/challenger gate**. The error-based trigger works as a safety net, with no
+measurable gain on this dataset.
 
-## Decisiones y trade-offs
+## Design decisions and trade-offs
 
-- **WAPE en vez de MAE absoluto para disparar.** La demanda crece ~5x de enero a verano. Un umbral en bicis/hora se disparaba en 96 de 101 semanas. El WAPE (MAE / demanda media) es estable: ~26%, el mismo con el que nació v1.
-- **Drift como diagnóstico, no como alarma.** Con una referencia de 3 semanas, el drift de clima superó el 50% en 5 de 5 semanas, incluida la de **menor** error. No predice la degradación, así que se reporta pero no dispara nada.
-- **Baseline contra el que se compara.** v1 en su holdout: MAE 13.9 contra 16.0 de una media por hora y día laboral (13% mejor). El MAE en train (4.9) es optimista por construcción; el OOB (9.7) es la estimación honesta.
-- **La API no escribe en la base de datos.** El log de predicciones lo guarda quien llama, así una caída de Postgres no tumba el serving.
-- **Carga por versión, no por alias.** La API resuelve `@champion` → `vN` y carga esa versión exacta, para que lo que reporta coincida con lo que sirve.
-- **skops en vez de pickle.** MLflow 3.18 lo usa por defecto. Cargar un modelo no ejecuta código arbitrario, y los tipos confiables se declaran explícitamente.
-- **v1 y v3 son el mismo modelo.** v3 se re-registró con las métricas de baseline y OOB, y `@champion` se movió a v3 con el motivo registrado en la versión.
+- **WAPE instead of absolute MAE as the trigger.** Demand grows ~5x from January to summer. A threshold in bikes/hour fired in 96 of 101 weeks. WAPE (MAE / mean demand) is stable: ~26%, the same value v1 started with.
+- **Drift as a diagnostic, not an alarm.** With a 3-week reference window, weather drift exceeded 50% in 5 of 5 weeks, including the week with the **lowest** error. It doesn't predict degradation, so it's reported but triggers nothing.
+- **Baseline to compare against.** v1 on its holdout: MAE 13.9 vs 16.0 for an hour-and-workday mean (13% better). Training MAE (4.9) is optimistic by construction; OOB (9.7) is the honest estimate.
+- **The API doesn't write to the database.** The caller stores the prediction log, so a Postgres outage doesn't take serving down.
+- **Load by version, not by alias.** The API resolves `@champion` → `vN` and loads that exact version, so what it reports matches what it serves.
+- **skops instead of pickle.** MLflow 3.18 uses it by default. Loading a model doesn't execute arbitrary code, and trusted types are declared explicitly.
+- **v1 and v3 are the same model.** v3 was re-registered with the baseline and OOB metrics, and `@champion` was moved to v3 with the reason recorded on the version.
 
-## Limitaciones
+## Limitations
 
-- **Clima observado, no pronosticado.** En producción real el modelo recibiría pronósticos, así que las métricas son optimistas.
-- **Feriados.** Una ventana de 3 semanas no aprende estacionalidad anual. En Navidad el WAPE pasa de 90% (208% en diciembre de 2012).
-- **Etiquetas inmediatas.** El MAE de la semana se conoce al terminarla. Con etiquetas atrasadas, el drift tendría que hacer de proxy.
-- **Una sola trayectoria.** Las diferencias chicas entre políticas están dentro del ruido.
-- El dataset tiene horas faltantes: las semanas tienen entre 158 y 165 filas, no 168.
+- **Observed weather, not forecasts.** A real production model would receive forecasts, so the metrics are optimistic.
+- **Holidays.** A 3-week window can't learn annual seasonality. Around Christmas, WAPE goes above 90% (208% in December 2012).
+- **Immediate labels.** The week's MAE is known as soon as it ends. With delayed labels, drift would have to act as a proxy.
+- **A single trajectory.** Small differences between policies are within the noise.
+- The dataset has missing hours: weeks have between 158 and 165 rows, not 168.
 
-## Cómo correrlo
+## How to run it
 
-Requisitos: Docker con Compose v2.14 o mayor y ~8 GB de RAM para Docker. En Windows, el repo
-va **dentro de WSL2**, no en `C:\`.
+Requirements: Docker with Compose v2.14 or later and ~8 GB of RAM for Docker. On Windows,
+the repo goes **inside WSL2**, not on `C:\`.
 
 ```bash
 cp .env.example .env
-# Generar secretos: POSTGRES_PASSWORD, AIRFLOW_JWT_SECRET, RELOAD_TOKEN
+# Generate secrets: POSTGRES_PASSWORD, AIRFLOW_JWT_SECRET, RELOAD_TOKEN
 sed -i "s/^AIRFLOW_UID=.*/AIRFLOW_UID=$(id -u)/" .env
 
 # MLflow :5000, Airflow :8080, API :8000
 docker compose up -d --build
 
-# Modelo inicial (v1 -> @champion) y la API lo carga
+# Initial model (v1 -> @champion), then the API loads it
 docker compose exec airflow-scheduler python -m bike.train
 curl -X POST localhost:8000/reload \
   -H "X-Reload-Token: $(grep ^RELOAD_TOKEN= .env | cut -d= -f2-)"
 
-# Producción simulada: el DAG procesa las semanas 4..BIKE_LAST_WEEK
-# (.env.example trae 12 para una prueba rápida; 103 = dic 2012, ~1 h)
+# Simulated production: the DAG processes weeks 4..BIKE_LAST_WEEK
+# (.env.example ships 12 for a quick test; 103 = Dec 2012, ~1 h)
 docker compose exec airflow-scheduler airflow dags unpause bike_weekly_pipeline
 
-# Al terminar: ¿el DAG decidió lo mismo que la simulación offline?
+# When it's done: did the DAG decide the same as the offline simulation?
 docker compose exec airflow-scheduler python -m bike.audit
 ```
 
-Otros comandos útiles:
+Other useful commands:
 
 ```bash
-# Comparar políticas
+# Compare policies
 docker compose exec airflow-scheduler python -m bike.offline --grid
 docker compose exec airflow-scheduler \
   bash -c "cd /opt/airflow && python -m pytest -q"
 ```
 
-## Estructura
+## Layout
 
 ```
 src/bike/      config, data, features, train, evaluate, registry,
                store (Postgres), simulate, monitor (Evidently), offline, pipeline, audit
-api/           FastAPI que sirve @champion
-airflow/dags/  weekly_pipeline.py (orquesta bike.pipeline)
-tests/         35 tests: sqlite + datos sintéticos, sin servicios externos
-infra/         Dockerfile de MLflow, init de Postgres
-requirements/  ml.lock (todas las imágenes), constraints de Airflow, dev.txt
+api/           FastAPI app that serves @champion
+airflow/dags/  weekly_pipeline.py (orchestrates bike.pipeline)
+tests/         35 tests: sqlite + synthetic data, no external services
+infra/         MLflow Dockerfile, Postgres init
+requirements/  ml.lock (all images), Airflow constraints, dev.txt
 ```
 
-## Siguientes pasos
+## Next steps
 
-- **Azure ML.** Registry compatible con MLflow, Managed Online Endpoint en lugar de la API y Azure ML pipelines o Data Factory en lugar de Airflow.
-- **Kubeflow Pipelines** como alternativa a Airflow sobre Kubernetes.
-- Features de calendario anual y feriados, o una ventana de entrenamiento más larga.
-- Rollout con varias réplicas: polling del alias con un readiness gate, en lugar de `/reload` push.
+- **Azure ML.** MLflow-compatible registry, a Managed Online Endpoint instead of the API, and Azure ML pipelines or Data Factory instead of Airflow.
+- **Kubeflow Pipelines** as an alternative to Airflow on Kubernetes.
+- Annual calendar and holiday features, or a longer training window.
+- Multi-replica rollout: alias polling with a readiness gate instead of a `/reload` push.
 
-## Preguntas que este proyecto responde
+## Questions this project answers
 
-- **¿Qué pasa si el valor real llega con 2 semanas de atraso?** El disparador por error se atrasa igual. Queda el calendario, y el drift (que aquí no predijo el error) habría que validarlo como proxy antes de confiar en él.
-- **¿La comparación champion vs challenger es justa?** Ambos se evalúan en la misma semana W, que ninguno vio. El challenger solo usa [W−3, W−1].
-- **¿Cómo se reproduce la versión N en 6 meses?** Cada run guarda `git_sha`, `data_sha256`, la ventana de entrenamiento y la semilla, y todas las imágenes comparten `ml.lock`.
+- **What if the actual value arrives 2 weeks late?** The error-based trigger is delayed by the same amount. The schedule still works, and drift (which didn't predict error here) would have to be validated as a proxy before relying on it.
+- **Is the champion vs challenger comparison fair?** Both are evaluated on the same week W, which neither has seen. The challenger only uses [W−3, W−1].
+- **How do you reproduce version N in 6 months?** Every run stores `git_sha`, `data_sha256`, the training window and the seed, and all images share `ml.lock`.
 
 ---
 
